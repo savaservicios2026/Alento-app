@@ -277,6 +277,19 @@ create or replace function class_label(k classes) returns text
 language sql immutable as $$ select k.type || ' del ' || to_char(k.date, 'DD/MM') || ' a las ' || k.time $$;
 
 -- ---------- lectura: todo lo que la app necesita en una sola llamada ----------
+-- Ventas por bono. Recepción ve las cifras reales; los demás solo saben si un bono con límite está
+-- agotado o en sus últimas 10 plazas (la cifra se fija en límite - 11 cuando quedan más), para no mostrar
+-- cuánta gente se ha apuntado.
+create or replace function plan_sold(c centers, full_counts boolean) returns jsonb
+language sql stable set search_path = public as $$
+  select coalesce(jsonb_object_agg(s.plan_id, case when full_counts then s.n
+           else greatest(0, (pl.x->>'limit')::int - least((pl.x->>'limit')::int - s.n, 11)) end), '{}'::jsonb)
+  from (select y.plan_id, count(*)::int n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s
+  left join lateral (select x from jsonb_array_elements(case when jsonb_typeof(c.cfg->'plans') = 'array' then c.cfg->'plans' else '[]'::jsonb end) x
+                     where x->>'id' = s.plan_id limit 1) pl on true
+  where full_counts or nullif(pl.x->>'limit', '') is not null
+$$;
+
 create or replace function hydrate() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare p profiles; c centers; adm boolean;
@@ -300,8 +313,7 @@ begin
     'profile', jsonb_build_object('id', p.id, 'role', p.role, 'staff_key', p.staff_key, 'worker', case when adm then p.worker else p.worker - 'notas' end, 'email', p.email, 'credits', p.credits, 'wallet', p.wallet, 'subs', p.subs, 'ficha', lite_ficha(p.ficha)),
     'center', jsonb_build_object('id', c.id, 'name', c.name, 'week', c.week, 'test_payments', c.test_payments,
       'cfg', case when adm then c.cfg else (c.cfg - 'codes') || jsonb_build_object('has_codes', jsonb_typeof(c.cfg->'codes') = 'array' and jsonb_array_length(c.cfg->'codes') > 0) end),
-    'sold', (select coalesce(jsonb_object_agg(s.plan_id, s.n), '{}'::jsonb) from (
-      select y.plan_id, count(*) n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s),
+    'sold', plan_sold(c, adm),
     'classes', (select coalesce(jsonb_agg(t.j order by t.d, t.tm), '[]'::jsonb) from (
       select k.date d, k.time tm, jsonb_build_object(
         'id', k.id, 'date', k.date, 'time', k.time, 'type', k.type, 'instr', k.instr, 'level', k.level, 'cap', k.cap,
@@ -813,8 +825,7 @@ language sql stable security definer set search_path = public as $$
   select jsonb_build_object('name', c.name, 'week', c.week,
     'cfg', jsonb_strip_nulls(jsonb_build_object('sector', c.cfg->'sector', 'unit', c.cfg->'unit', 'cap', c.cfg->'cap', 'staff', c.cfg->'staff', 'plans', c.cfg->'plans',
                                                  'trial', c.cfg->'trial', 'open', c.cfg->'open', 'contact', c.cfg->'contact')),
-    'sold', (select coalesce(jsonb_object_agg(s.plan_id, s.n), '{}'::jsonb) from (
-      select y.plan_id, count(*) n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s))
+    'sold', plan_sold(c, false))
   from centers c where c.id = p_center
 $$;
 
@@ -963,7 +974,7 @@ end $$;
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
 do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
-                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','bump_rev()','lite_ficha(jsonb)',
+                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','plan_sold(centers,boolean)','bump_rev()','lite_ficha(jsonb)',
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;

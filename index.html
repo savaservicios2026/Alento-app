@@ -3835,7 +3835,7 @@ function viewPagos(){
   <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
     <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
-    ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : `Quedan ${left}`) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+    ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button></div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
   <h2 class="section-t desc">Métodos de pago</h2>
@@ -5486,7 +5486,7 @@ function viewInfo(){
   <div class="info-plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, special = p.until || p.limit;
     return `<div class="panel info-plan ${special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : ''}<div class="desc muted">${esc(p.name)}</div>
       <div class="price num">${eur(p.price)}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}</div>
-      ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : `Quedan ${left}`) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+      ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
       <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; }).join('')}</div>
   <h2 class="section-t desc">Nuestras ${SEC.units}</h2>
   <div class="info-types">${Object.entries(TYPES).map(([n, t]) => `<div class="panel"><b>${esc(n)}</b><small class="muted">${t.dur} min · ${esc(t.room)}</small><p>${esc(t.desc)}</p></div>`).join('')}</div>
