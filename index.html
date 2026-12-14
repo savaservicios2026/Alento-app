@@ -3102,7 +3102,7 @@ const ERRS = {
   ALREADY:'Ya estás apuntada a esta clase.', FORBIDDEN:'No tienes permiso para hacer esto.', NO_SESSION:'Tu sesión ha caducado. Vuelve a entrar.',
   CLOCK_STATE:'Ese fichaje no encaja con el anterior. Recarga la app.', NOTE_REQUIRED:'Escribe el motivo.', FUTURE:'La hora no puede ser futura.',
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.',
-  BAD_CODE:'Ese código no existe o ya ha caducado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.'
+  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.'
 };
 const errText = e => { const m = (e && e.message) || ''; const k = Object.keys(ERRS).find(x => m.includes(x)); return k ? ERRS[k] : 'No se ha podido conectar con el servidor. Revisa la conexión e inténtalo de nuevo.'; };
 function authErr(e){
@@ -3814,24 +3814,27 @@ function checkout({ title, lines, total, onPaid, allowDesk, recurring }){
 
 let PROMO = {};
 const planSold = id => LIVE ? ((L.sold || {})[id] || 0) : S.payments.filter(y => y.planId === id).length;
-const codePct = code => { const c = (S.cfg.codes || []).find(x => x.code === code && x.on !== false && !(x.until && x.until < ymd(new Date()))); return c ? c.pct : null; };
+const codeUses = code => (S.payments || []).filter(y => y.code === code || String(y.concept || '').endsWith(' · código ' + code)).length;
+const codeInfo = code => { const c = (S.cfg.codes || []).find(x => x.code === code && x.on !== false && !(x.until && x.until < ymd(new Date())) && !(x.uses && codeUses(code) >= x.uses)); return c ? { pct:c.pct, plan:c.plan || null } : null; };
+const promoFor = p => PROMO.pct && (!PROMO.plan || PROMO.plan === p.id) ? PROMO.pct : 0;
+const promoLabel = () => { const pl = PROMO.plan && plans().find(p => p.id === PROMO.plan); return pl ? (PROMO.pct >= 100 ? `«${pl.name}» gratis` : `−${PROMO.pct} % en «${pl.name}»`) : `−${PROMO.pct} %`; };
 function viewPagos(){
   const mine = S.payments.filter(p => p.uid === me()).sort((a,b) => b.ts - a.ts);
   const n = S.credits[me()] || 0, w = walletOf(me()), sub = S.subs[me()];
   const subPlan = sub && (plans().find(p => p.id === sub.plan) || DEFAULT_PLANS.find(p => p.id === sub.plan) || { name:'Cuota mensual', price:0 });
   const shown = plans().filter(planOpen).sort((a, b) => !!(b.until || b.limit) - !!(a.until || a.limit)), today = ymd(new Date());
   const codesOn = isAdmin() || !LIVE ? (S.cfg.codes || []).some(c => c.on !== false && !(c.until && c.until < today)) : !!S.cfg.has_codes;
-  const price = p => PROMO.pct ? Math.round(p.price * (100 - PROMO.pct)) / 100 : p.price;
+  const price = p => promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price;
   return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.</p></div></div>
   ${sub ? `<div class="panel subcard"><div style="min-width:0"><div class="desc muted">Tu cuota mensual</div><h2>${subPlan.name} · ${eur(subPlan.price)}/mes</h2>
     <p class="muted" style="margin:2px 0 0;font-size:13.5px">${sub.cancelled ? `Cancelada. Sigue activa hasta el ${fmtDate(sub.next)}.` : `Próximo cargo el ${fmtDate(sub.next)} · ${esc(sub.method)}`}</p></div>
     ${sub.cancelled ? '<button class="btn sm" id="subResume">Reactivar</button>' : '<button class="btn ghost sm" id="subCancel">Cancelar renovación</button>'}</div>` : ''}
   <h2 class="section-t desc">Bonos y cuotas</h2>
-  ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: −${PROMO.pct} %</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
+  ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: ${esc(promoLabel())}</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
     : `<input id="promoIn" placeholder="¿Tienes un código promocional?" autocapitalize="characters" aria-label="Código promocional"><button class="btn ghost sm">Aplicar</button>`}</form>` : ''}
   <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
-    <div class="desc muted">${esc(p.name)}</div><div class="price num">${PROMO.pct ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
+    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
     ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : `Quedan ${left}`) : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button></div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
@@ -3850,29 +3853,32 @@ function viewPagos(){
 function afterPagos(root){
   const w = walletOf(me());
   root.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => {
-    const p = plans().find(x => x.id === b.dataset.plan), code = PROMO.pct ? PROMO.code : null;
-    const amount = code ? Math.round(p.price * (100 - PROMO.pct)) / 100 : p.price;
+    const p = plans().find(x => x.id === b.dataset.plan), pct = promoFor(p), code = pct ? PROMO.code : null;
+    const amount = code ? Math.round(p.price * (100 - pct)) / 100 : p.price;
     const lines = [[`${p.name} · ${p.classes} ${U(p.classes)}${p.recurring ? ' al mes' : ''}`, p.price]];
-    if (code) lines.push([`Código ${code} (−${PROMO.pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
-    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring,
-      onPaid: method => {
+    if (code) lines.push([`Código ${code} (−${pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
+    const onPaid = method => {
         if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code }), n => { PROMO = {}; return `Listo. Tienes ${n} ${U(n)} en tu bono.`; });
         S.credits[me()] += p.classes; PROMO = {};
-        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id });
+        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id, code });
         if (p.recurring) S.subs[me()] = { plan:p.id, since:Date.now(), next:nextMonth(), method };
         notify(me(), `Pago recibido: ${p.name} (${eur(amount)}). Se han añadido ${p.classes} ${U(p.classes)} a tu bono.`);
         save(); render(); toast(`Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
-      }});
+      };
+    if (amount === 0 && code) return onPaid('Tarjeta regalo');
+    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid });
   });
   const pf = root.querySelector('#promoForm');
   if (pf) pf.onsubmit = async e => {
     e.preventDefault();
     const code = (root.querySelector('#promoIn').value || '').trim().toUpperCase(); if (!code) return;
-    let pct = null;
-    if (LIVE){ try { pct = await rpc('check_code', { p_code:code }); } catch(err){ return toast(errText(err)); } }
-    else pct = codePct(code);
-    if (!pct) return toast(ERRS.BAD_CODE);
-    PROMO = { code, pct }; render(); toast(`Código aplicado: −${pct} % en tu compra.`);
+    let info = null;
+    if (LIVE){ try { info = await rpc('check_code', { p_code:code }); } catch(err){ return toast(errText(err)); } }
+    else info = codeInfo(code);
+    if (typeof info === 'number') info = { pct:info };
+    if (!info || !info.pct) return toast(ERRS.BAD_CODE);
+    PROMO = { code, pct:info.pct, plan:info.plan || null }; render();
+    toast(PROMO.plan && PROMO.pct >= 100 ? `Tarjeta regalo aplicada: ${promoLabel()}. Pulsa «Comprar» para añadirla a tu bono.` : `Código aplicado: ${promoLabel()}.`);
   };
   const po = root.querySelector('#promoOff'); if (po) po.onclick = () => { PROMO = {}; render(); };
   root.querySelectorAll('[data-delcard]').forEach(b => b.onclick = () => { w.cards.splice(+b.dataset.delcard, 1); save(); render(); toast('Tarjeta eliminada.'); });
@@ -4496,13 +4502,15 @@ function viewAjustes(){
         ${num(`${cap1(SEC.units)} de prueba gratis al registrarse`, 'trial', d.trial, 0, 10)}
       </div>
       <h3 style="margin:18px 0 0;font-size:15px">Códigos promocionales</h3>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Descuento en la compra de bonos (en las cuotas, solo el primer mes).</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Descuento en la compra de bonos (en las cuotas, solo el primer mes). Para una tarjeta regalo, pulsa «Crear código de tarjeta regalo»: sale un código del 100 % para la clase suelta que solo se puede usar una vez. Guarda los cambios y escríbelo en la tarjeta.</p>
       ${d.codes.map((c, i) => `<div class="aj-card"><div class="aj-grid">
         ${fld('Código', `codes.${i}.code`, c.code, 'data-up placeholder="ALENTO20" autocapitalize="characters"')}
         ${num('Descuento (%)', `codes.${i}.pct`, c.pct, 1, 100)}
         ${fld('Válido hasta', `codes.${i}.until`, c.until, 'type="date"')}
-      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}</div><button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button></div></div>`).join('')}
-      <button type="button" class="btn ghost sm" data-act="add-code" style="margin-top:12px">Añadir código</button>
+        ${sel('Vale para', `codes.${i}.plan`, c.plan || '', [['', 'Cualquier bono'], ...d.plans.map(p => [p.id, p.name || 'Bono sin nombre'])])}
+        ${num('Usos máximos', `codes.${i}.uses`, c.uses, 1, 9999, 'placeholder="Sin límite"')}
+      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}${c.code ? `<span class="muted" style="font-size:13px">Usado ${codeUses(c.code)}${c.uses ? ' de ' + c.uses : ''} ${codeUses(c.code) === 1 ? 'vez' : 'veces'}</span>` : ''}</div><button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button></div></div>`).join('')}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" data-act="add-code">Añadir código</button><button type="button" class="btn ghost sm" data-act="add-gift">Crear código de tarjeta regalo</button></div>
     </section>
 
     <section class="aj-sec"><h2>Página pública y pegatina</h2>
@@ -4636,6 +4644,14 @@ function afterAjustes(root){
     const i = +b.dataset.i, keys = staff(d.staff);
     switch (b.dataset.act){
       case 'add-code': d.codes.push({ code:'', pct:10 }); break;
+      case 'add-gift': {
+        const one = d.plans.filter(p => p.on !== false && !p.recurring).sort((a, b) => (a.classes - b.classes) || (a.price - b.price))[0];
+        if (!one) return toastErr('Crea primero un bono de una clase (por ejemplo, «Clase suelta»).');
+        const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let k;
+        do { k = 'REGALO-' + Array.from({ length:5 }, () => A[Math.floor(Math.random() * A.length)]).join(''); } while (d.codes.some(c => c.code === k));
+        const until = new Date(); until.setFullYear(until.getFullYear() + 1);
+        d.codes.push({ code:k, pct:100, uses:1, plan:one.id, until:ymd(until), on:true }); break;
+      }
       case 'add-reward': d.rewards.push({ id:'r' + Date.now().toString(36), name:'', n:8, period:'mes', credits:1 }); break;
       case 'del-reward': d.rewards.splice(i, 1); break;
       case 'add-prod': d.products.push({ id:'x' + Date.now().toString(36), name:'', price:0, sizes:[], cat:SHOP_CATS[1] }); break;
@@ -4672,6 +4688,8 @@ function afterAjustes(root){
       if (!/^[A-Z0-9-]{3,20}$/.test(c.code || '')) return toastErr('Cada código debe tener entre 3 y 20 letras o números, sin espacios.');
       if (seen.has(c.code)) return toastErr(`El código ${c.code} está repetido.`); seen.add(c.code);
       if (!(Number.isInteger(c.pct) && c.pct >= 1 && c.pct <= 100)) return toastErr(`El descuento de ${c.code} debe estar entre 1 y 100 %.`);
+      if (c.uses != null && !(Number.isInteger(c.uses) && c.uses >= 1 && c.uses <= 9999)) return toastErr(`Los usos máximos de ${c.code} deben ser un número entero (o déjalo vacío para que no tenga límite).`);
+      if (c.plan && !d.plans.some(p => p.id === c.plan)) c.plan = '';
     }
     if (!d.plans.some(p => p.on !== false)) return toastErr('Deja al menos un bono a la venta.');
     for (const p of d.plans){

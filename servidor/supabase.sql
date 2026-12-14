@@ -412,23 +412,33 @@ language sql stable set search_path = public as $$
   where x->>'id' = p_plan limit 1
 $$;
 
--- Descuento (%) de un código promocional activo, o null si no existe o ha caducado.
-create or replace function code_pct(c centers, p_code text) returns int
+-- Descuento (%) de un código promocional activo, o null si no existe, ha caducado, ya no le quedan usos
+-- o no vale para ese bono. Opcionales en cada código: plan (solo para ese bono) y uses (usos máximos, p. ej. 1 en una tarjeta regalo).
+drop function if exists code_pct(centers, text);
+create or replace function code_pct(c centers, p_code text, p_plan text default null) returns int
 language sql stable set search_path = public as $$
   select least(100, greatest(0, (x->>'pct')::int)) from jsonb_array_elements(case when jsonb_typeof(c.cfg->'codes') = 'array' then c.cfg->'codes' else '[]'::jsonb end) x
   where upper(x->>'code') = upper(trim(p_code)) and coalesce(x->>'on', 'true') <> 'false'
     and (nullif(x->>'until', '') is null or today_es() <= (x->>'until')::date)
+    and (p_plan is null or nullif(x->>'plan', '') is null or x->>'plan' = p_plan)
+    and (nullif(x->>'uses', '') is null or (select count(*) from payments y where y.center_id = c.id and y.code = upper(x->>'code')) < (x->>'uses')::int)
   limit 1
 $$;
 
-create or replace function check_code(p_code text) returns int
+-- Comprueba un código antes de comprar: devuelve el descuento y, si solo vale para un bono, cuál.
+drop function if exists check_code(text);
+create or replace function check_code(p_code text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare p profiles; c centers;
+declare p profiles; c centers; pct int; pl text;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
   select * into c from centers where id = p.center_id;
-  return code_pct(c, p_code);
+  pct := code_pct(c, p_code);
+  if pct is null then raise exception 'BAD_CODE'; end if;
+  select nullif(x->>'plan', '') into pl from jsonb_array_elements(case when jsonb_typeof(c.cfg->'codes') = 'array' then c.cfg->'codes' else '[]'::jsonb end) x
+  where upper(x->>'code') = upper(trim(p_code)) limit 1;
+  return jsonb_build_object('pct', pct, 'plan', pl);
 end $$;
 
 drop function if exists buy_plan(text, text);
@@ -439,7 +449,6 @@ begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
   select * into c from centers where id = p.center_id;
-  if not c.test_payments then raise exception 'PAYMENTS_OFF'; end if;
   pl := plan_of(c, p_plan);
   if pl is null or pl->>'on' = 'false' then raise exception 'NOT_FOUND'; end if;
   if nullif(pl->>'until', '') is not null and today_es() > (pl->>'until')::date then raise exception 'PLAN_ENDED'; end if;
@@ -450,11 +459,13 @@ begin
   n := (pl->>'classes')::int; price := (pl->>'price')::numeric; pname := pl->>'name';
   rec := coalesce((pl->>'recurring')::boolean, false);
   if nullif(trim(coalesce(p_code, '')), '') is not null then
-    pct := code_pct(c, p_code);
-    if pct is null then raise exception 'BAD_CODE'; end if;
     code := upper(trim(p_code));
+    perform pg_advisory_xact_lock(hashtext(c.id || ':code:' || code));
+    pct := code_pct(c, p_code, p_plan);
+    if pct is null then raise exception 'BAD_CODE'; end if;
     price := round(price * (100 - pct) / 100.0, 2);
   end if;
+  if not c.test_payments and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
   update profiles set credits = credits + n,
     subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(date_trunc('month', now()) + interval '1 month'), 'method', p_method) else subs end
   where id = p.id returning credits into n;
@@ -952,7 +963,7 @@ end $$;
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
 do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
-                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text)','bump_rev()','lite_ficha(jsonb)',
+                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','bump_rev()','lite_ficha(jsonb)',
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
