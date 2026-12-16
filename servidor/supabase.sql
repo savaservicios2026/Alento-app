@@ -1094,7 +1094,7 @@ language sql stable security definer set search_path = public as $$
                    from mail_settings m where m.center_id = p_center), '{}'::jsonb)
 $$;
 
--- Recepción: correo de prueba a su propio email, con un recordatorio de ejemplo. Devuelve el id para consultar cómo fue.
+-- Recepción: correo de prueba al email de «Las respuestas llegan a» (o, si está vacío, al de su cuenta), con un recordatorio de ejemplo. Devuelve el id para consultar cómo fue.
 create or replace function admin_mail_test() returns bigint
 language plpgsql security definer set search_path = public as $$
 declare a profiles; c centers; k classes; t jsonb; rid bigint;
@@ -1105,10 +1105,16 @@ begin
   if k.id is null then k.type := 'Reformer'; k.time := '10:00'; k.date := today_es() + 1; k.starts_at := (k.date + time '10:00') at time zone 'Europe/Madrid'; end if;
   k.date := today_es() + 1; k.starts_at := (k.date + k.time::time) at time zone 'Europe/Madrid';
   t := remind_texts(c, k, a.ficha->>'nombre');
-  rid := send_mail(c.id, a.email, '', '[Prueba] ' || (t->>'subject'), t->>'html', t->>'text');
+  rid := send_mail(c.id, test_to(c.id, a.email), '', '[Prueba] ' || (t->>'subject'), t->>'html', t->>'text');
   if rid is null then raise exception 'Falta la clave de Brevo o el remitente.'; end if;
   return rid;
 end $$;
+
+-- A quién va el correo de prueba.
+create or replace function test_to(p_center text, p_email text) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce((select nullif(m.reply_to, '') from mail_settings m where m.center_id = p_center), p_email)
+$$;
 
 -- Resultado de un envío de prueba: null mientras no hay respuesta.
 create or replace function admin_mail_status(p_id bigint) returns jsonb
@@ -1118,7 +1124,7 @@ begin
   a := require_admin();
   select status_code, left(content, 400) as content, error_msg into r from net._http_response where id = p_id;
   if not found then return null; end if;
-  return jsonb_build_object('status', r.status_code, 'content', r.content, 'error', r.error_msg, 'to', a.email);
+  return jsonb_build_object('status', r.status_code, 'content', r.content, 'error', r.error_msg, 'to', test_to(a.center_id, a.email));
 end $$;
 
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
@@ -1126,7 +1132,7 @@ do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
                            'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','plan_sold(centers,boolean)','bump_rev()','lite_ficha(jsonb)',
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)',
-                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)'] loop
+                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
