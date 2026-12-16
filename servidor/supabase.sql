@@ -564,6 +564,10 @@ begin
   if p ? 'wallet' then update profiles set wallet = p->'wallet' where id = me.id; end if;
   -- Las cuotas de Stripe solo las cambia el servidor.
   if p ? 'subs' and nullif(me.subs->>'stripe', '') is null then update profiles set subs = case when jsonb_typeof(p->'subs') = 'null' then null else p->'subs' - 'stripe' end where id = me.id; end if;
+  -- …salvo la marca de «baja solicitada», que pone el propio socio.
+  if p ? 'subs' and nullif(me.subs->>'stripe', '') is not null and (p->'subs'->>'askedBaja') ~ '^\d+$' then
+    update profiles set subs = subs || jsonb_build_object('askedBaja', (p->'subs'->>'askedBaja')::bigint) where id = me.id;
+  end if;
 
   return jsonb_build_object('msgs', ids_m, 'notifs', ids_n, 'payments', ids_p, 'access', ids_a);
 end $$;
@@ -1486,6 +1490,8 @@ begin
             'No se ha podido cobrar la cuota de ' || trim(coalesce(p.ficha->>'nombre', '') || ' ' || coalesce(p.ficha->>'apellidos', '')) || '. Stripe lo reintentará.');
         end if;
         update profiles set subs = subs || jsonb_build_object('next', stripe_period_end(sub), 'cancelled', coalesce((sub->>'cancel_at_period_end')::boolean, false) or sub->>'cancel_at' is not null,
+                                                              'ends', case when sub->>'cancel_at' is not null then (sub->>'cancel_at')::bigint * 1000
+                                                                           when coalesce((sub->>'cancel_at_period_end')::boolean, false) then stripe_period_end(sub) end,
                                                               'pastdue', sub->>'status' = 'past_due')
         where id = p.id;
       end if;
@@ -1495,18 +1501,38 @@ begin
   return n;
 end $$;
 
--- Cancelar la renovación de la cuota (sigue activa hasta el final del mes pagado) o volver a activarla.
-create or replace function stripe_sub_cancel(p_resume boolean) returns jsonb
+-- Bajas de la cuota: el socio no puede cancelarla desde la app; avisa a recepción con 15 días de antelación y recepción la tramita.
+-- p_when: 'period' = termina al final del mes ya pagado (no hay más cobros); 'next' = se cobra una vez más y termina al final de ese mes;
+-- 'resume' = anular la baja.
+drop function if exists stripe_sub_cancel(boolean);
+create or replace function admin_sub_cancel(p_uid uuid, p_when text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare me profiles; sub jsonb;
+declare a profiles; p profiles; sub jsonb; f jsonb; ends bigint; nm text;
 begin
-  me := me_profile();
-  if me.id is null then raise exception 'NO_SESSION'; end if;
-  if me.subs is null or nullif(me.subs->>'stripe', '') is null then raise exception 'NOT_FOUND'; end if;
-  sub := stripe_api(me.center_id, 'POST', 'subscriptions/' || (me.subs->>'stripe'), jsonb_build_object('cancel_at_period_end', case when p_resume then 'false' else 'true' end));
-  update profiles set subs = subs || jsonb_build_object('cancelled', not p_resume, 'next', stripe_period_end(sub)) where id = me.id returning subs into sub;
-  insert into notifs (center_id, to_admin, text) values (me.center_id, true,
-    trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')) || case when p_resume then ' ha reactivado su cuota.' else ' ha cancelado la renovación de su cuota.' end);
+  a := require_admin();
+  select * into p from profiles where id = p_uid and center_id = a.center_id;
+  if p.id is null or p.subs is null then raise exception 'NOT_FOUND'; end if;
+  if nullif(p.subs->>'stripe', '') is null then
+    -- Cuota sin Stripe (pago de prueba o en recepción): solo se marca.
+    ends := case when p_when = 'next' then ms(to_timestamp((p.subs->>'next')::bigint / 1000.0) + interval '1 month') else (p.subs->>'next')::bigint end;
+    update profiles set subs = (subs - 'askedBaja') || jsonb_build_object('cancelled', p_when <> 'resume', 'ends', case when p_when <> 'resume' then ends end) where id = p.id returning subs into sub;
+    return sub;
+  end if;
+  sub := stripe_api(a.center_id, 'GET', 'subscriptions/' || (p.subs->>'stripe'));
+  if p_when = 'period' then f := jsonb_build_object('cancel_at_period_end', 'true');
+  elsif p_when = 'next' then
+    ends := ms(to_timestamp(stripe_period_end(sub) / 1000.0) + interval '1 month');
+    f := jsonb_build_object('cancel_at', (ends / 1000)::text, 'proration_behavior', 'none');
+  elsif p_when = 'resume' then
+    f := case when coalesce((sub->>'cancel_at_period_end')::boolean, false) then jsonb_build_object('cancel_at_period_end', 'false') else jsonb_build_object('cancel_at', '') end;
+  else raise exception 'NOT_FOUND'; end if;
+  sub := stripe_api(a.center_id, 'POST', 'subscriptions/' || (p.subs->>'stripe'), f);
+  ends := case when p_when = 'resume' then null when p_when = 'next' then ends else stripe_period_end(sub) end;
+  update profiles set subs = (subs - 'askedBaja') || jsonb_build_object('cancelled', p_when <> 'resume', 'ends', ends, 'next', stripe_period_end(sub)) where id = p.id returning subs into sub;
+  nm := coalesce(plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'name', 'cuota mensual');
+  perform notify_user(p.center_id, p.id, case when p_when = 'resume' then 'Hemos anulado la baja de tu ' || lower(nm) || ': sigue activa y se renovará como siempre.'
+    else 'Hemos tramitado la baja de tu ' || lower(nm) || '. Sigue activa hasta el ' || to_char(to_timestamp(ends / 1000.0) at time zone 'Europe/Madrid', 'DD/MM/YYYY') ||
+         case when p_when = 'next' then ', con un último cobro el ' || to_char(to_timestamp(stripe_period_end(sub) / 1000.0) at time zone 'Europe/Madrid', 'DD/MM/YYYY') || '.' else '. No habrá más cobros.' end end);
   return sub;
 end $$;
 
@@ -1555,7 +1581,7 @@ do $$ declare f text; begin
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
                            'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
                            'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)',
-                           'stripe_checkout(text,text,text,jsonb,text)','stripe_confirm(text)','stripe_sub_cancel(boolean)','admin_stripe_save(text)','admin_stripe_test()'] loop
+                           'stripe_checkout(text,text,text,jsonb,text)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()'] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;
