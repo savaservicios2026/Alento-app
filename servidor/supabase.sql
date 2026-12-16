@@ -309,6 +309,8 @@ begin
               from clock_events e where e.profile_id = p.id and e.at > now() - interval '36 hours'),
     'rewards', case when p.role = 'socio' then reward_progress(p) end,
     'mail', case when adm then mail_info(c.id) end,
+    'stripe', stripe_info(c.id, adm),
+    'pay_open', (select count(*) from stripe_sessions x where x.profile_id = p.id and x.status = 'open' and x.created_at > now() - interval '2 days'),
     'orders', (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'uid', o.profile_id, 'items', o.items, 'total', o.total, 'method', o.method, 'status', o.status, 'ts', ms(o.created_at)) order by o.created_at desc), '[]'::jsonb)
                from orders o where o.center_id = c.id and (adm or o.profile_id = p.id) and (o.status in ('pendiente','listo') or o.created_at > now() - interval '60 days')),
     'profile', jsonb_build_object('id', p.id, 'role', p.role, 'staff_key', p.staff_key, 'worker', case when adm then p.worker else p.worker - 'notas' end, 'email', p.email, 'credits', p.credits, 'wallet', p.wallet, 'subs', p.subs, 'ficha', lite_ficha(p.ficha)),
@@ -478,7 +480,8 @@ begin
     if pct is null then raise exception 'BAD_CODE'; end if;
     price := round(price * (100 - pct) / 100.0, 2);
   end if;
-  if not c.test_payments and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
+  -- Con Stripe conectado, lo que cuesta dinero se paga en Stripe (stripe_checkout); aquí solo lo gratis (tarjeta regalo).
+  if (not c.test_payments or stripe_on(c.id)) and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
   update profiles set credits = credits + n,
     subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(date_trunc('month', now()) + interval '1 month'), 'method', p_method) else subs end
   where id = p.id returning credits into n;
@@ -559,7 +562,8 @@ begin
   end loop;
 
   if p ? 'wallet' then update profiles set wallet = p->'wallet' where id = me.id; end if;
-  if p ? 'subs' then update profiles set subs = case when jsonb_typeof(p->'subs') = 'null' then null else p->'subs' end where id = me.id; end if;
+  -- Las cuotas de Stripe solo las cambia el servidor.
+  if p ? 'subs' and nullif(me.subs->>'stripe', '') is null then update profiles set subs = case when jsonb_typeof(p->'subs') = 'null' then null else p->'subs' - 'stripe' end where id = me.id; end if;
 
   return jsonb_build_object('msgs', ids_m, 'notifs', ids_n, 'payments', ids_p, 'access', ids_a);
 end $$;
@@ -604,6 +608,13 @@ declare a profiles; b record;
 begin
   a := require_admin();
   if not exists (select 1 from profiles where id = p_uid and center_id = a.center_id and role = 'socio') then raise exception 'NOT_FOUND'; end if;
+  -- Si tiene cuota en Stripe, se cancela ya para que no se le vuelva a cobrar.
+  if exists (select 1 from profiles where id = p_uid and nullif(subs->>'stripe', '') is not null) then
+    begin perform stripe_api(a.center_id, 'DELETE', 'subscriptions/' || (select subs->>'stripe' from profiles where id = p_uid));
+    exception when others then
+      insert into notifs (center_id, to_admin, text) values (a.center_id, true, 'No se ha podido cancelar en Stripe la cuota de un cliente dado de baja. Cancélala a mano en Stripe → Suscripciones.');
+    end;
+  end if;
   for b in select bk.class_id, bk.status from bookings bk join classes k on k.id = bk.class_id where bk.profile_id = p_uid and k.starts_at > now() loop
     delete from bookings where class_id = b.class_id and profile_id = p_uid;
     if b.status = 'booked' then perform promote(b.class_id); end if;
@@ -619,7 +630,13 @@ language plpgsql security definer set search_path = public as $$
 declare a profiles;
 begin
   a := require_admin();
-  update centers set name = coalesce(nullif(p_name, ''), name), cfg = p_cfg, week = p_week where id = a.center_id;
+  -- Las tarjetas regalo compradas en la app mientras recepción tenía Ajustes abierto no se pierden al guardar.
+  update centers set name = coalesce(nullif(p_name, ''), name), week = p_week,
+    cfg = case when jsonb_typeof(p_cfg->'codes') = 'array' then jsonb_set(p_cfg, '{codes}', (p_cfg->'codes') || coalesce((
+            select jsonb_agg(o) from jsonb_array_elements(case when jsonb_typeof(cfg->'codes') = 'array' then cfg->'codes' else '[]'::jsonb end) o
+            where o ? 'bought' and not exists (select 1 from jsonb_array_elements(p_cfg->'codes') n where upper(n->>'code') = upper(o->>'code'))), '[]'::jsonb))
+          else p_cfg end
+  where id = a.center_id;
   delete from classes k where k.center_id = a.center_id and k.starts_at > now()
     and not exists (select 1 from bookings b where b.class_id = k.id);
   perform ensure_classes(a.center_id);
@@ -775,32 +792,14 @@ end $$;
 -- Pedido de la tienda: el precio lo pone el servidor a partir de cfg.products (no se fía del que manda la app).
 create or replace function shop_order(p_items jsonb, p_method text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare me profiles; c centers; it jsonb; pr jsonb; q int; lines jsonb := '[]'; tot numeric := 0; oid bigint; names text;
+declare me profiles; c centers;
 begin
   me := me_profile();
   if me.id is null then raise exception 'FORBIDDEN'; end if;
   select * into c from centers where id = me.center_id;
-  for it in select * from jsonb_array_elements(coalesce(p_items, '[]')) loop
-    select x into pr from jsonb_array_elements(case when jsonb_typeof(c.cfg->'products') = 'array' then c.cfg->'products' else
-      '[{"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12},{"id":"towel","name":"Toalla","price":16},
-        {"id":"bottle","name":"Botella","price":18},{"id":"tote","name":"Tote bag","price":14},{"id":"kit","name":"Kit de bienvenida","price":59},
-        {"id":"mat","name":"Esterilla de pilates","price":35},{"id":"ring","name":"Aro de pilates","price":22},{"id":"band","name":"Bandas elásticas","price":15},
-        {"id":"ball","name":"Pelota pequeña","price":9}]'::jsonb end) x
-     where x->>'id' = it->>'id' and coalesce((x->>'on')::boolean, true) limit 1;
-    if pr is null then raise exception 'NOT_FOUND'; end if;
-    q := greatest(least(coalesce((it->>'qty')::int, 1), 20), 1);
-    lines := lines || jsonb_build_object('id', pr->>'id', 'name', pr->>'name', 'size', nullif(left(coalesce(it->>'size', ''), 20), ''), 'qty', q, 'price', (pr->>'price')::numeric);
-    tot := tot + q * (pr->>'price')::numeric;
-  end loop;
-  if jsonb_array_length(lines) = 0 then raise exception 'EMPTY'; end if;
-  insert into orders (center_id, profile_id, items, total, method) values (me.center_id, me.id, lines, tot, left(coalesce(p_method, ''), 100)) returning id into oid;
-  select string_agg((l->>'qty') || ' × ' || (l->>'name') || coalesce(' (' || (l->>'size') || ')', ''), ', ') into names from jsonb_array_elements(lines) l;
-  insert into payments (center_id, profile_id, concept, amount, method)
-  values (me.center_id, me.id, left('Tienda · ' || names, 200), tot, left(coalesce(p_method, ''), 100));
-  perform notify_user(me.center_id, me.id, 'Pedido confirmado (' || to_char(tot, 'FM999990.00') || ' €). Te avisamos cuando esté listo en recepción.');
-  insert into notifs (center_id, to_admin, text) values (me.center_id, true,
-    'Pedido de ' || trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')) || ': ' || names || '.');
-  return jsonb_build_object('id', oid, 'total', tot);
+  -- Con Stripe conectado, aquí solo entran los pedidos que se pagan en recepción.
+  if stripe_on(c.id) and coalesce(p_method, '') not like 'En recepción%' then raise exception 'PAYMENTS_OFF'; end if;
+  return shop_place(me, shop_lines(c, p_items), p_method);
 end $$;
 
 create or replace function admin_order_status(p_id bigint, p_status text) returns void
@@ -1127,12 +1126,426 @@ begin
   return jsonb_build_object('status', r.status_code, 'content', r.content, 'error', r.error_msg, 'to', test_to(a.center_id, a.email));
 end $$;
 
+-- ---------- pagos reales con Stripe ----------
+-- Sin servidor aparte: la base de datos habla con la API de Stripe con la extensión http (petición y respuesta en el momento).
+-- 1. La app pide stripe_checkout(): se crea una página de pago de Stripe (Checkout) y la app abre su enlace.
+-- 2. Al volver a la app (…?pago=cs_…) se llama a stripe_confirm(), que pregunta a Stripe si está pagado y entonces suma las clases.
+--    Si la persona cierra antes de volver, pg_cron lo comprueba cada 2 minutos (stripe_sync) y lo apunta igual.
+-- 3. Las cuotas mensuales son suscripciones de Stripe: se cobran de fecha a fecha (el mismo día de cada mes en que se contrató).
+--    Cada hora (minuto 20) stripe_renewals() mira los recibos pagados de cada cuota y suma las clases del mes.
+-- La clave secreta de Stripe se guarda en stripe_settings y nunca se envía a la app. sk_test_… = modo de prueba; sk_live_… = cobros reales.
+create extension if not exists http with schema extensions;
+
+create table if not exists stripe_settings (
+  center_id text primary key references centers(id) on delete cascade,
+  secret_key text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table stripe_settings enable row level security;
+revoke all on stripe_settings from anon, authenticated;
+
+create table if not exists stripe_sessions (
+  id text primary key,                         -- cs_… (sesión de Checkout)
+  center_id text not null references centers(id) on delete cascade,
+  profile_id uuid references profiles(id) on delete set null,
+  kind text not null,                          -- plan | sub | gift | shop
+  data jsonb not null default '{}',            -- bono, código, importe, artículos…
+  status text not null default 'open',         -- open | done | expired
+  result jsonb,                                -- lo que se le enseña al volver (p. ej. el código de la tarjeta regalo)
+  live boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists stripe_sessions_open on stripe_sessions (status, created_at);
+alter table stripe_sessions enable row level security;
+revoke all on stripe_sessions from anon, authenticated;
+
+alter table payments add column if not exists stripe_ref text;   -- sesión o recibo de Stripe (evita apuntar dos veces el mismo cobro)
+create unique index if not exists payments_stripe_ref on payments (stripe_ref) where stripe_ref is not null;
+
+-- «8 clases», «1 clase» (con la unidad del centro).
+create or replace function n_units(p_center text, n int) returns text
+language sql stable security definer set search_path = public as $$
+  select n || ' ' || coalesce(nullif(c.cfg->>'unit', ''), 'clase') || case when n = 1 then '' else 's' end from centers c where c.id = p_center
+$$;
+
+create or replace function stripe_key(p_center text) returns text
+language sql stable security definer set search_path = public as $$
+  select nullif(s.secret_key, '') from stripe_settings s where s.center_id = p_center
+$$;
+create or replace function stripe_on(p_center text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select stripe_key(p_center) is not null
+$$;
+
+-- Lo que la app puede saber de Stripe: si está conectado y en qué modo. Recepción ve también los 4 últimos caracteres de la clave.
+create or replace function stripe_info(p_center text, p_admin boolean) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when k is null then jsonb_build_object('on', false)
+    else jsonb_build_object('on', true, 'mode', case when k ~ '^(sk|rk)_live_' then 'live' else 'test' end)
+         || case when p_admin then jsonb_build_object('key', '…' || right(k, 4)) else '{}'::jsonb end end
+  from (select stripe_key(p_center) k) x
+$$;
+
+-- Codifica un texto para un formulario (application/x-www-form-urlencoded).
+create or replace function url_enc(t text) returns text
+language sql immutable set search_path = public as $$
+  select coalesce(string_agg(case when b ~ '^[A-Za-z0-9_.~-]$' then b
+                                  else upper(regexp_replace(encode(convert_to(b, 'UTF8'), 'hex'), '(..)', '%\1', 'g')) end, '' order by i), '')
+  from regexp_split_to_table(coalesce(t, ''), '') with ordinality s(b, i)
+$$;
+create or replace function form_enc(p jsonb) returns text
+language sql immutable set search_path = public as $$
+  select coalesce(string_agg(url_enc(e.key) || '=' || url_enc(e.value), '&' order by e.key), '') from jsonb_each_text(p) e
+$$;
+
+-- Llamada a la API de Stripe. Devuelve el JSON de la respuesta o lanza «Stripe: mensaje» si Stripe da error.
+create or replace function stripe_api(p_center text, p_method text, p_path text, p_form jsonb default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare k text; r extensions.http_response; j jsonb;
+begin
+  k := stripe_key(p_center);
+  if k is null then raise exception 'STRIPE_OFF'; end if;
+  perform extensions.http_set_curlopt('CURLOPT_TIMEOUT_MS', '25000');
+  r := extensions.http((p_method, 'https://api.stripe.com/v1/' || p_path,
+         array[extensions.http_header('Authorization', 'Bearer ' || k), extensions.http_header('Stripe-Version', '2025-03-31.basil')],
+         'application/x-www-form-urlencoded', case when p_form is null then null else form_enc(p_form) end)::extensions.http_request);
+  begin j := r.content::jsonb; exception when others then j := jsonb_build_object('error', jsonb_build_object('message', left(coalesce(r.content, ''), 200))); end;
+  if r.status is null or r.status >= 400 then
+    raise exception 'Stripe: %', coalesce(j#>>'{error,message}', 'sin respuesta (' || coalesce(r.status::text, '-') || ')');
+  end if;
+  return j;
+end $$;
+
+-- Fin del periodo pagado de una suscripción (ms). Con la versión 2025-03-31 de la API va en cada línea de la suscripción.
+create or replace function stripe_period_end(s jsonb) returns bigint
+language sql immutable set search_path = public as $$
+  select (coalesce(s#>>'{items,data,0,current_period_end}', s->>'current_period_end', s->>'billing_cycle_anchor')::bigint) * 1000
+$$;
+
+-- Artículos de la tienda con el precio de Ajustes (lo usan shop_order y el pago con Stripe).
+create or replace function shop_lines(c centers, p_items jsonb) returns jsonb
+language plpgsql stable set search_path = public as $$
+declare it jsonb; pr jsonb; q int; lines jsonb := '[]';
+begin
+  for it in select * from jsonb_array_elements(coalesce(p_items, '[]')) loop
+    select x into pr from jsonb_array_elements(case when jsonb_typeof(c.cfg->'products') = 'array' then c.cfg->'products' else
+      '[{"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12},{"id":"towel","name":"Toalla","price":16},
+        {"id":"bottle","name":"Botella","price":18},{"id":"tote","name":"Tote bag","price":14},{"id":"kit","name":"Kit de bienvenida","price":59},
+        {"id":"mat","name":"Esterilla de pilates","price":35},{"id":"ring","name":"Aro de pilates","price":22},{"id":"band","name":"Bandas elásticas","price":15},
+        {"id":"ball","name":"Pelota pequeña","price":9}]'::jsonb end) x
+     where x->>'id' = it->>'id' and coalesce((x->>'on')::boolean, true) limit 1;
+    if pr is null then raise exception 'NOT_FOUND'; end if;
+    q := greatest(least(coalesce((it->>'qty')::int, 1), 20), 1);
+    lines := lines || jsonb_build_object('id', pr->>'id', 'name', pr->>'name', 'size', nullif(left(coalesce(it->>'size', ''), 20), ''), 'qty', q, 'price', (pr->>'price')::numeric);
+  end loop;
+  if jsonb_array_length(lines) = 0 then raise exception 'EMPTY'; end if;
+  return lines;
+end $$;
+
+-- Crea el pedido de la tienda, su cobro y los avisos.
+create or replace function shop_place(me profiles, lines jsonb, p_method text, p_ref text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare tot numeric; oid bigint; names text;
+begin
+  select sum((l->>'qty')::int * (l->>'price')::numeric) into tot from jsonb_array_elements(lines) l;
+  insert into orders (center_id, profile_id, items, total, method) values (me.center_id, me.id, lines, tot, left(coalesce(p_method, ''), 100)) returning id into oid;
+  select string_agg((l->>'qty') || ' × ' || (l->>'name') || coalesce(' (' || (l->>'size') || ')', ''), ', ') into names from jsonb_array_elements(lines) l;
+  insert into payments (center_id, profile_id, concept, amount, method, stripe_ref)
+  values (me.center_id, me.id, left('Tienda · ' || names, 200), tot, left(coalesce(p_method, ''), 100), p_ref);
+  perform notify_user(me.center_id, me.id, 'Pedido confirmado (' || to_char(tot, 'FM999990.00') || ' €). Te avisamos cuando esté listo en recepción.');
+  insert into notifs (center_id, to_admin, text) values (me.center_id, true,
+    'Pedido de ' || trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')) || ': ' || names || '.');
+  return jsonb_build_object('id', oid, 'total', tot);
+end $$;
+
+-- Bono a la venta y su precio final (con código). Comprueba fechas, plazas y códigos como buy_plan.
+create or replace function plan_quote(c centers, p_plan text, p_code text) returns jsonb
+language plpgsql set search_path = public as $$
+declare pl jsonb; price numeric; pct int; code text;
+begin
+  pl := plan_of(c, p_plan);
+  if pl is null or pl->>'on' = 'false' then raise exception 'NOT_FOUND'; end if;
+  if nullif(pl->>'until', '') is not null and today_es() > (pl->>'until')::date then raise exception 'PLAN_ENDED'; end if;
+  if nullif(pl->>'limit', '') is not null and (select count(*) from payments y where y.center_id = c.id and y.plan_id = p_plan) >= (pl->>'limit')::int then raise exception 'SOLD_OUT'; end if;
+  price := (pl->>'price')::numeric;
+  if nullif(trim(coalesce(p_code, '')), '') is not null then
+    code := upper(trim(p_code));
+    pct := code_pct(c, code, p_plan);
+    if pct is null then raise exception 'BAD_CODE'; end if;
+  end if;
+  return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', (pl->>'classes')::int, 'base', price,
+    'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', coalesce((pl->>'recurring')::boolean, false));
+end $$;
+
+-- Crea la página de pago de Stripe y devuelve su enlace.
+-- p_kind: plan (bono o cuota), gift (regalar un bono: al pagar sale un código de un solo uso), shop (pedido de la tienda).
+create or replace function stripe_checkout(p_kind text, p_plan text, p_code text, p_items jsonb, p_return text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me profiles; c centers; q jsonb; f jsonb; lines jsonb; l jsonb; i int := 0; mode text := 'payment'; kind text; name text; total numeric; ret text; s jsonb; cp text;
+begin
+  me := me_profile();
+  if me.id is null then raise exception 'NO_SESSION'; end if;
+  select * into c from centers where id = me.center_id;
+  if not stripe_on(c.id) then raise exception 'PAYMENTS_OFF'; end if;
+  ret := split_part(split_part(coalesce(p_return, ''), '#', 1), '?', 1);
+  if ret !~ '^(https://[^/?#\s]+|http://(localhost|127\.0\.0\.1)(:\d+)?)(/[^?#\s]*)?$' then ret := coalesce(nullif(c.cfg->>'url', ''), 'https://savaservicios2026.github.io/Alento-app/'); end if;
+  f := jsonb_build_object('success_url', ret || '?pago={CHECKOUT_SESSION_ID}', 'cancel_url', ret || '?pago=no', 'locale', 'es',
+         'client_reference_id', me.id::text, 'metadata[center]', c.id, 'metadata[profile]', me.id::text, 'metadata[kind]', p_kind,
+         'expires_at', (extract(epoch from now() + interval '31 minutes'))::bigint::text);
+  if me.email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then f := f || jsonb_build_object('customer_email', me.email); end if;
+
+  if p_kind = 'shop' then
+    kind := 'shop'; lines := shop_lines(c, p_items);
+    select sum((x->>'qty')::int * (x->>'price')::numeric) into total from jsonb_array_elements(lines) x;
+    for l in select * from jsonb_array_elements(lines) loop
+      f := f || jsonb_build_object(
+        format('line_items[%s][quantity]', i), l->>'qty',
+        format('line_items[%s][price_data][currency]', i), 'eur',
+        format('line_items[%s][price_data][unit_amount]', i), round((l->>'price')::numeric * 100)::text,
+        format('line_items[%s][price_data][product_data][name]', i), (l->>'name') || coalesce(' (' || (l->>'size') || ')', ''));
+      i := i + 1;
+    end loop;
+    q := jsonb_build_object('items', lines, 'total', total);
+    name := 'Pedido de la tienda';
+  elsif p_kind in ('plan', 'gift') then
+    q := plan_quote(c, p_plan, case when p_kind = 'plan' then p_code end);
+    if p_kind = 'gift' and (q->>'recurring')::boolean then raise exception 'NOT_FOUND'; end if;
+    kind := case when p_kind = 'gift' then 'gift' when (q->>'recurring')::boolean then 'sub' else 'plan' end;
+    if kind = 'sub' and me.subs is not null and me.subs->>'stripe' is not null and not coalesce((me.subs->>'cancelled')::boolean, false) then raise exception 'ALREADY_SUB'; end if;
+    name := case when kind = 'gift' then 'Tarjeta regalo · ' else '' end || (q->>'name');
+    total := (q->>'price')::numeric;
+    if kind <> 'sub' and total <= 0 then raise exception 'FREE'; end if;
+    f := f || jsonb_build_object('line_items[0][quantity]', '1', 'line_items[0][price_data][currency]', 'eur',
+      'line_items[0][price_data][product_data][name]', name,
+      'line_items[0][price_data][unit_amount]', round((case when kind = 'sub' then (q->>'base')::numeric else total end) * 100)::text);
+    if kind = 'sub' then
+      mode := 'subscription';
+      f := f || jsonb_build_object('line_items[0][price_data][recurring][interval]', 'month',
+                                   'subscription_data[metadata][center]', c.id, 'subscription_data[metadata][profile]', me.id::text, 'subscription_data[metadata][plan]', p_plan);
+      if coalesce((q->>'pct')::int, 0) > 0 then
+        -- Descuento del código solo en el primer mes: cupón de Stripe de una vez (se reutiliza si ya existe).
+        cp := 'alento-' || lower(q->>'code') || '-' || (q->>'pct');
+        begin perform stripe_api(c.id, 'GET', 'coupons/' || url_enc(cp));
+        exception when others then
+          perform stripe_api(c.id, 'POST', 'coupons', jsonb_build_object('id', cp, 'percent_off', q->>'pct', 'duration', 'once', 'name', 'Código ' || (q->>'code')));
+        end;
+        f := f || jsonb_build_object('discounts[0][coupon]', cp);
+      end if;
+    else
+      f := f || jsonb_build_object('payment_intent_data[description]', name);
+    end if;
+  else
+    raise exception 'NOT_FOUND';
+  end if;
+  f := f || jsonb_build_object('mode', mode);
+  if mode = 'payment' then f := f || jsonb_build_object('customer_creation', 'if_required'); end if;
+  s := stripe_api(c.id, 'POST', 'checkout/sessions', f);
+  insert into stripe_sessions (id, center_id, profile_id, kind, data, live)
+  values (s->>'id', c.id, me.id, kind, q || jsonb_build_object('name', name), coalesce((s->>'livemode')::boolean, false));
+  return jsonb_build_object('url', s->>'url', 'id', s->>'id');
+end $$;
+
+-- Apunta un pago de Stripe ya cobrado (una sola vez por sesión): suma clases, activa la cuota, crea la tarjeta regalo o el pedido.
+create or replace function stripe_fulfil(p_id text, s jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r stripe_sessions; me profiles; c centers; amount numeric; n int; sub jsonb; code text; res jsonb; meth text := 'Tarjeta (Stripe)'; ref text; inserted boolean;
+begin
+  select * into r from stripe_sessions where id = p_id for update;
+  if not found or r.status <> 'open' then return coalesce(r.result, jsonb_build_object('kind', r.kind)); end if;
+  select * into me from profiles where id = r.profile_id;
+  select * into c from centers where id = r.center_id;
+  amount := coalesce((s->>'amount_total')::numeric / 100, (r.data->>'price')::numeric, 0);
+  if me.id is null then
+    update stripe_sessions set status = 'done', result = jsonb_build_object('kind', r.kind) where id = r.id;
+    insert into payments (center_id, concept, amount, method, stripe_ref) values (r.center_id, r.data->>'name', amount, meth, r.id) on conflict do nothing;
+    return jsonb_build_object('kind', r.kind);
+  end if;
+
+  if r.kind = 'plan' then
+    insert into payments (center_id, profile_id, concept, amount, method, plan_id, code, stripe_ref)
+    values (c.id, me.id, (r.data->>'name') || coalesce(' · código ' || (r.data->>'code'), ''), amount, meth, r.data->>'plan', r.data->>'code', r.id)
+    on conflict do nothing returning true into inserted;
+    if inserted then
+      update profiles set credits = credits + (r.data->>'classes')::int where id = me.id;
+      perform notify_user(c.id, me.id, 'Pago recibido: ' || (r.data->>'name') || ' (' || to_char(amount, 'FM999990.00') || ' €). Se han añadido ' || n_units(c.id, (r.data->>'classes')::int) || ' a tu bono.');
+    end if;
+    res := jsonb_build_object('kind', 'plan', 'classes', (r.data->>'classes')::int);
+
+  elsif r.kind = 'sub' then
+    sub := stripe_api(c.id, 'GET', 'subscriptions/' || (s->>'subscription'));
+    -- El primer recibo se apunta aquí; los siguientes, en stripe_renewals.
+    ref := coalesce(s->>'invoice', r.id);
+    insert into payments (center_id, profile_id, concept, amount, method, plan_id, code, stripe_ref)
+    values (c.id, me.id, (r.data->>'name') || ' (primer mes)' || coalesce(' · código ' || (r.data->>'code'), ''), amount, meth, r.data->>'plan', r.data->>'code', ref)
+    on conflict do nothing returning true into inserted;
+    update profiles set credits = credits + case when inserted then (r.data->>'classes')::int else 0 end,
+      subs = jsonb_build_object('plan', r.data->>'plan', 'classes', (r.data->>'classes')::int, 'price', (r.data->>'base')::numeric, 'since', ms(now()),
+                                'next', stripe_period_end(sub), 'method', 'Tarjeta', 'stripe', s->>'subscription', 'cancelled', false)
+    where id = me.id;
+    if inserted then perform notify_user(c.id, me.id, 'Cuota activada: ' || (r.data->>'name') || '. Se han añadido ' || n_units(c.id, (r.data->>'classes')::int) || ' a tu bono y se renovará cada mes en la misma fecha.'); end if;
+    res := jsonb_build_object('kind', 'sub', 'classes', (r.data->>'classes')::int);
+
+  elsif r.kind = 'gift' then
+    perform pg_advisory_xact_lock(hashtext(c.id || ':gift'));
+    loop
+      code := 'REGALO-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6));
+      exit when not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(c.cfg->'codes') = 'array' then c.cfg->'codes' else '[]'::jsonb end) x where upper(x->>'code') = code);
+    end loop;
+    update centers set cfg = jsonb_set(cfg, '{codes}', (case when jsonb_typeof(cfg->'codes') = 'array' then cfg->'codes' else '[]'::jsonb end)
+      || jsonb_build_object('code', code, 'pct', 100, 'plan', r.data->>'plan', 'uses', 1, 'on', true, 'bought', trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')), 'ts', ms(now())))
+    where id = c.id;
+    insert into payments (center_id, profile_id, concept, amount, method, stripe_ref)
+    values (c.id, me.id, (r.data->>'name') || ' (' || code || ')', amount, meth, r.id) on conflict do nothing;
+    perform notify_user(c.id, me.id, 'Tu tarjeta regalo está lista. Código: ' || code || ' (' || (r.data->>'name') || '). Quien la reciba lo escribe en Pagos → «¿Tienes un código promocional?».');
+    insert into notifs (center_id, to_admin, text) values (c.id, true, 'Tarjeta regalo vendida por la app: ' || (r.data->>'name') || ', código ' || code || '.');
+    res := jsonb_build_object('kind', 'gift', 'code', code, 'name', r.data->>'name');
+
+  elsif r.kind = 'shop' then
+    res := shop_place(me, r.data->'items', meth, r.id) || jsonb_build_object('kind', 'shop');
+  end if;
+  update stripe_sessions set status = 'done', result = res where id = r.id;
+  return res;
+end $$;
+
+-- Pregunta a Stripe por una sesión abierta y, si está pagada, la apunta.
+create or replace function stripe_check(p_id text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r stripe_sessions; s jsonb;
+begin
+  select * into r from stripe_sessions where id = p_id;
+  if not found then return null; end if;
+  if r.status = 'done' then return coalesce(r.result, '{}'::jsonb) || jsonb_build_object('status', 'paid'); end if;
+  if r.status = 'expired' then return jsonb_build_object('status', 'expired'); end if;
+  s := stripe_api(r.center_id, 'GET', 'checkout/sessions/' || r.id);
+  if s->>'status' = 'complete' and s->>'payment_status' in ('paid', 'no_payment_required') then
+    return stripe_fulfil(r.id, s) || jsonb_build_object('status', 'paid');
+  elsif s->>'status' = 'expired' then
+    update stripe_sessions set status = 'expired' where id = r.id;
+    return jsonb_build_object('status', 'expired');
+  end if;
+  return jsonb_build_object('status', 'open');
+end $$;
+
+-- La app al volver de Stripe (con el id de la sesión) o al abrirse con pagos a medias (sin id: revisa las suyas).
+create or replace function stripe_confirm(p_session text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me profiles; r stripe_sessions; out jsonb := null;
+begin
+  me := me_profile();
+  if me.id is null then raise exception 'NO_SESSION'; end if;
+  for r in select * from stripe_sessions where profile_id = me.id and (id = p_session or (p_session is null and status = 'open' and created_at > now() - interval '2 days'))
+           order by created_at desc loop
+    out := coalesce(out, stripe_check(r.id));
+  end loop;
+  return out;
+end $$;
+
+-- Cada 2 minutos: pagos de Stripe que nadie ha confirmado desde la app (la persona cerró antes de volver).
+create or replace function stripe_sync() returns int
+language plpgsql security definer set search_path = public as $$
+declare r stripe_sessions; n int := 0;
+begin
+  for r in select * from stripe_sessions where status = 'open' and created_at < now() - interval '1 minute' order by created_at limit 30 loop
+    begin
+      if r.created_at < now() - interval '2 days' then update stripe_sessions set status = 'expired' where id = r.id;
+      elsif (stripe_check(r.id))->>'status' = 'paid' then n := n + 1; end if;
+    exception when others then null;
+    end;
+  end loop;
+  return n;
+end $$;
+
+-- Cada hora: renovaciones de las cuotas (recibos pagados que aún no están apuntados) y cambios de estado de cada suscripción.
+create or replace function stripe_renewals() returns int
+language plpgsql security definer set search_path = public as $$
+declare p profiles; sub jsonb; inv jsonb; n int := 0; nclass int; inserted boolean; pname text;
+begin
+  for p in select * from profiles where subs ? 'stripe' and nullif(subs->>'stripe', '') is not null loop
+    begin
+      sub := stripe_api(p.center_id, 'GET', 'subscriptions/' || (p.subs->>'stripe'));
+      nclass := coalesce((p.subs->>'classes')::int, (plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'classes')::int, 0);
+      pname := coalesce(plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'name', 'Cuota mensual');
+      for inv in select * from jsonb_array_elements(stripe_api(p.center_id, 'GET', 'invoices?subscription=' || (p.subs->>'stripe') || '&status=paid&limit=12')->'data') loop
+        inserted := false;
+        insert into payments (center_id, profile_id, concept, amount, method, plan_id, stripe_ref, created_at)
+        values (p.center_id, p.id, pname || ' (renovación)', (inv->>'amount_paid')::numeric / 100, 'Tarjeta (Stripe)', p.subs->>'plan', inv->>'id', to_timestamp((inv->>'created')::bigint))
+        on conflict do nothing returning true into inserted;
+        if inserted then
+          update profiles set credits = credits + nclass where id = p.id;
+          perform notify_user(p.center_id, p.id, 'Cuota renovada: ' || pname || ' (' || to_char((inv->>'amount_paid')::numeric / 100, 'FM999990.00') || ' €). Se han añadido ' || n_units(p.center_id, nclass) || ' a tu bono.');
+          n := n + 1;
+        end if;
+      end loop;
+      if sub->>'status' in ('canceled', 'incomplete_expired', 'unpaid') then
+        update profiles set subs = null where id = p.id;
+        perform notify_user(p.center_id, p.id, 'Tu cuota mensual ha terminado. Puedes volver a suscribirte cuando quieras desde Pagos.');
+      else
+        if sub->>'status' = 'past_due' and not coalesce((p.subs->>'pastdue')::boolean, false) then
+          perform notify_user(p.center_id, p.id, 'No hemos podido cobrar tu cuota mensual. Revisa tu tarjeta: lo volveremos a intentar en los próximos días.');
+          insert into notifs (center_id, to_admin, text) values (p.center_id, true,
+            'No se ha podido cobrar la cuota de ' || trim(coalesce(p.ficha->>'nombre', '') || ' ' || coalesce(p.ficha->>'apellidos', '')) || '. Stripe lo reintentará.');
+        end if;
+        update profiles set subs = subs || jsonb_build_object('next', stripe_period_end(sub), 'cancelled', coalesce((sub->>'cancel_at_period_end')::boolean, false) or sub->>'cancel_at' is not null,
+                                                              'pastdue', sub->>'status' = 'past_due')
+        where id = p.id;
+      end if;
+    exception when others then null;
+    end;
+  end loop;
+  return n;
+end $$;
+
+-- Cancelar la renovación de la cuota (sigue activa hasta el final del mes pagado) o volver a activarla.
+create or replace function stripe_sub_cancel(p_resume boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me profiles; sub jsonb;
+begin
+  me := me_profile();
+  if me.id is null then raise exception 'NO_SESSION'; end if;
+  if me.subs is null or nullif(me.subs->>'stripe', '') is null then raise exception 'NOT_FOUND'; end if;
+  sub := stripe_api(me.center_id, 'POST', 'subscriptions/' || (me.subs->>'stripe'), jsonb_build_object('cancel_at_period_end', case when p_resume then 'false' else 'true' end));
+  update profiles set subs = subs || jsonb_build_object('cancelled', not p_resume, 'next', stripe_period_end(sub)) where id = me.id returning subs into sub;
+  insert into notifs (center_id, to_admin, text) values (me.center_id, true,
+    trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')) || case when p_resume then ' ha reactivado su cuota.' else ' ha cancelado la renovación de su cuota.' end);
+  return sub;
+end $$;
+
+-- Recepción: guardar la clave secreta de Stripe (vacía = no cambiarla; «borrar» = desconectar).
+create or replace function admin_stripe_save(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a profiles; k text := trim(coalesce(p_key, ''));
+begin
+  a := require_admin();
+  if lower(k) = 'borrar' then k := ''; elsif k !~ '^(sk|rk)_(test|live)_[A-Za-z0-9_]+$' then raise exception 'BAD_KEY'; end if;
+  insert into stripe_settings (center_id, secret_key) values (a.center_id, k)
+  on conflict (center_id) do update set secret_key = excluded.secret_key, updated_at = now();
+  return stripe_info(a.center_id, true);
+end $$;
+
+-- Recepción: comprobar la conexión. Devuelve el nombre de la cuenta, el texto del extracto bancario y el modo.
+create or replace function admin_stripe_test() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a profiles; j jsonb;
+begin
+  a := require_admin();
+  j := stripe_api(a.center_id, 'GET', 'account');
+  return jsonb_build_object('name', coalesce(j#>>'{settings,dashboard,display_name}', j#>>'{business_profile,name}', ''),
+    'descriptor', coalesce(j#>>'{settings,payments,statement_descriptor}', ''), 'charges', coalesce((j->>'charges_enabled')::boolean, false))
+    || stripe_info(a.center_id, true);
+end $$;
+
+select cron.schedule('stripe-pagos', '*/2 * * * *', 'select public.stripe_sync()');
+select cron.schedule('stripe-cuotas', '20 * * * *', 'select public.stripe_renewals()');
+
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
 do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
                            'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','plan_sold(centers,boolean)','bump_rev()','lite_ficha(jsonb)',
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)',
-                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)'] loop
+                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)',
+                           'n_units(text,int)','stripe_key(text)','stripe_on(text)','stripe_info(text,boolean)','url_enc(text)','form_enc(jsonb)','stripe_api(text,text,text,jsonb)',
+                           'stripe_period_end(jsonb)','shop_lines(centers,jsonb)','shop_place(profiles,jsonb,text,text)','plan_quote(centers,text,text)',
+                           'stripe_fulfil(text,jsonb)','stripe_check(text)','stripe_sync()','stripe_renewals()'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
@@ -1141,7 +1554,8 @@ do $$ declare f text; begin
                            'save_worker(uuid,jsonb)','equipo_access(text,boolean)',
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
                            'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
-                           'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)'] loop
+                           'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)',
+                           'stripe_checkout(text,text,text,jsonb,text)','stripe_confirm(text)','stripe_sub_cancel(boolean)','admin_stripe_save(text)','admin_stripe_test()'] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

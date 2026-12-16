@@ -3102,9 +3102,11 @@ const ERRS = {
   ALREADY:'Ya estás apuntada a esta clase.', FORBIDDEN:'No tienes permiso para hacer esto.', NO_SESSION:'Tu sesión ha caducado. Vuelve a entrar.',
   CLOCK_STATE:'Ese fichaje no encaja con el anterior. Recarga la app.', NOTE_REQUIRED:'Escribe el motivo.', FUTURE:'La hora no puede ser futura.',
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.',
-  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.'
+  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.',
+  ALREADY_SUB:'Ya tienes una cuota activa.', STRIPE_OFF:'Los pagos con tarjeta no están conectados. Paga en recepción.', FREE:'Este bono te sale gratis: pulsa «Comprar» otra vez.',
+  BAD_KEY:'Esa no es una clave secreta de Stripe. Empieza por sk_test_ (prueba) o sk_live_ (cobros reales).'
 };
-const errText = e => { const m = (e && e.message) || ''; const k = Object.keys(ERRS).find(x => m.includes(x)); return k ? ERRS[k] : 'No se ha podido conectar con el servidor. Revisa la conexión e inténtalo de nuevo.'; };
+const errText = e => { const m = (e && e.message) || ''; if (/^Stripe: /.test(m)) return 'Stripe no lo ha aceptado: ' + m.slice(8); const k = Object.keys(ERRS).find(x => m.includes(x)); return k ? ERRS[k] : 'No se ha podido conectar con el servidor. Revisa la conexión e inténtalo de nuevo.'; };
 function authErr(e){
   const m = (e && e.message) || '';
   if (/invalid login/i.test(m)) return 'El email o la contraseña no son correctos.';
@@ -3189,7 +3191,7 @@ function applyHydrate(h){
   });
   S.msgs = (h.messages || []).map(m => ({ id:'d' + m.id, _db:m.id, _r:m.read, thread:m.thread, from:m.from_center ? 'centro' : m.thread, text:m.text, ts:m.ts, read:m.read, kind:m.kind, cat:m.cat }));
   S.notifs = (h.notifs || []).map(n => ({ _db:n.id, _r:n.read, uid:S.user, text:n.text, ts:n.ts, read:n.read }));
-  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; L.mail = h.mail || {}; S.clock = h.clock || []; L.worker = p.worker || {};
+  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; L.mail = h.mail || {}; L.stripe = h.stripe || { on:false }; L.payOpen = h.pay_open || 0; S.clock = h.clock || []; L.worker = p.worker || {};
   S.payments = (h.payments || []).map(y => ({ _db:y.id, uid:y.uid, concept:y.concept, amount:+y.amount, method:y.method, ts:y.ts }));
   S.accessLog = (h.access || []).map(a => ({ _db:a.id, uid:a.uid, ok:a.ok, title:a.title, manual:a.manual, ts:a.ts }));
   S.orders = (h.orders || []).map(o => ({ ...o, total:+o.total })); L.rewards = h.rewards || [];
@@ -3256,7 +3258,9 @@ async function refresh(quiet){
   }
   if (h.profile.role !== 'admin') applyPendingSignup();
   L.loading = false;
+  payFooter();
   render();
+  if (L.payOpen && !PAY_RET && !L.payChecked){ L.payChecked = true; rpc('stripe_confirm', { p_session:null }).then(async r => { if (r && r.status === 'paid'){ L.last = ''; await refresh(); toast(paidText(r)); } }).catch(() => {}); }
 }
 // Datos del registro guardados en este móvil hasta la primera vez que se entra con la cuenta (por si había que confirmar el email).
 function applyPendingSignup(){
@@ -3374,7 +3378,7 @@ async function startLive(){
   document.querySelector('.demo-band').hidden = true;
   if (INFO) return loadInfo();
   $('#resetBtn').hidden = true;
-  const ft = document.querySelector('footer span'); if (ft) ft.textContent = 'Pagos de prueba: todavía no se cobra nada desde la app.';
+  payFooter();
   L.loading = true; render();
   sb.auth.onAuthStateChange(ev => {
     if (ev === 'PASSWORD_RECOVERY') setTimeout(newPasswordModal, 400);
@@ -3383,6 +3387,7 @@ async function startLive(){
   let session = null;
   try { session = (await sb.auth.getSession()).data.session; } catch(e){}
   if (session) await refresh(); else { L.loading = false; render(); }
+  payReturn();
   setInterval(() => { if (document.visibilityState === 'visible' && L.pid) poll(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && L.pid) poll(); });
 }
@@ -3749,8 +3754,46 @@ function validIban(v){
 }
 const brandOf = n => /^4/.test(n) ? 'Visa' : /^(5[1-5]|2[2-7])/.test(n) ? 'Mastercard' : /^3[47]/.test(n) ? 'Amex' : 'Tarjeta';
 const nextMonth = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(); };
-function checkout({ title, lines, total, onPaid, allowDesk, recurring }){
+// Pagos reales con Stripe: la app abre la página de pago de Stripe (Checkout) y, al volver, el servidor comprueba el pago y suma las clases.
+const STRIPE = () => LIVE && !!(L.stripe && L.stripe.on);
+const STRIPE_TEST = () => STRIPE() && L.stripe.mode !== 'live';
+const PAY_RET = (location.search.match(/[?&]pago=([^&#]+)/) || [])[1] || '';
+function payFooter(){
+  const ft = document.querySelector('footer span'); if (!ft || !LIVE) return;
+  ft.textContent = STRIPE() ? (STRIPE_TEST() ? 'Pagos con Stripe en modo de prueba: no se cobra nada.' : 'Pagos seguros con Stripe.') : 'Pagos de prueba: todavía no se cobra nada desde la app.';
+}
+const paidText = r => r.kind === 'gift' ? `Tarjeta regalo pagada. Código: ${r.code}.` : r.kind === 'shop' ? 'Pedido pagado. Te avisamos cuando esté listo en recepción.'
+  : r.kind === 'sub' ? `Cuota activada. Tienes ${S.credits[me()] || 0} ${U(S.credits[me()] || 0)} en tu bono.` : `Pago recibido. Tienes ${S.credits[me()] || 0} ${U(S.credits[me()] || 0)} en tu bono.`;
+function giftModal(r){
+  modal(`<h2>Tu tarjeta regalo</h2><p class="muted">${esc(r.name || 'Tarjeta regalo')}. Dale este código a quien quieras regalársela: lo escribe en Pagos, en «¿Tienes un código promocional?», y pulsa «Comprar». Solo se puede usar una vez.</p>
+    <div class="summary" style="text-align:center;font-size:24px;letter-spacing:.06em;font-weight:500"><span class="num">${esc(r.code)}</span></div>
+    <p class="muted" style="font-size:13px">También lo tienes en tus avisos. Si quieres la tarjeta impresa, pídela en recepción.</p>
+    <div class="actions"><button class="btn ghost" id="g_copy">Copiar código</button><button class="btn" data-close>Hecho</button></div>`, m => {
+    m.querySelector('#g_copy').onclick = () => { try { navigator.clipboard.writeText(r.code); toast('Código copiado.'); } catch(e){} };
+  });
+}
+// Vuelta desde Stripe: …?pago=cs_… (pagado) o …?pago=no (cancelado).
+async function payReturn(){
+  if (!PAY_RET) return;
+  try { history.replaceState(null, '', appUrl()); } catch(e){}
+  if (PAY_RET === 'no') return toast('Has cancelado el pago. No se ha cobrado nada.');
+  if (!L.pid) return toast('Pago hecho. Entra en la app con tu cuenta: en un par de minutos verás tus clases.');
+  toast('Comprobando el pago…');
+  let r = null;
+  for (let i = 0; i < 4; i++){
+    try { r = await rpc('stripe_confirm', { p_session:decodeURIComponent(PAY_RET) }); } catch(e){ r = null; }
+    if (r && r.status !== 'open') break;
+    await new Promise(ok => setTimeout(ok, 2500));
+  }
+  L.last = ''; await refresh();
+  if (!r) return toast('No hemos podido comprobar el pago todavía. Si se ha cobrado, en unos minutos aparecerá en tu bono.');
+  if (r.status === 'paid'){ if (r.kind === 'shop'){ S.cart = []; save(); render(); } if (r.kind === 'gift') giftModal(r); return toast(paidText(r)); }
+  if (r.status === 'expired') return toast('El pago ha caducado sin completarse. No se ha cobrado nada.');
+  toast('Stripe todavía está procesando el pago. Te avisamos en cuanto llegue.');
+}
+function checkout({ title, lines, total, onPaid, allowDesk, recurring, stripe }){
   const w = walletOf(me());
+  if (STRIPE() && stripe) return stripeCheckout({ title, lines, total, onPaid, allowDesk, recurring, stripe });
   const opts = [
     ...w.cards.map((c,i) => ({ id:'saved' + i, label:`${c.brand} ···· ${c.last4}`, sub:`Guardada · caduca ${c.exp}` })),
     { id:'wallet', label:WALLET, sub:'Pago en un toque con el móvil' },
@@ -3812,6 +3855,35 @@ function checkout({ title, lines, total, onPaid, allowDesk, recurring }){
   });
 }
 
+function stripeCheckout({ title, lines, total, onPaid, allowDesk, recurring, stripe }){
+  const opts = [{ id:'stripe', label:'Pagar con tarjeta', sub:`Visa, Mastercard o ${WALLET}, en la página segura de Stripe` },
+    ...(allowDesk ? [{ id:'desk', label:'Pagar en recepción', sub:'Lo pagas en tu próxima visita' }] : [])];
+  let method = 'stripe';
+  modal(`<h2>${title}</h2>
+    <div class="summary">${lines.map(l => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${l[0]}</span><span class="num">${eur(l[1])}</span></div>`).join('')}
+      <div style="display:flex;justify-content:space-between;font-weight:500;border-top:1px solid var(--line);margin-top:8px;padding-top:8px"><span>${recurring ? 'Hoy' : 'Total'}</span><span class="num">${eur(total)}</span></div></div>
+    ${recurring ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Se cobra hoy y después cada mes el mismo día. Puedes cancelar la renovación cuando quieras desde Pagos.</p>` : ''}
+    <form id="payForm" novalidate>
+      <div class="paylist" role="radiogroup" aria-label="Método de pago">${opts.map(o => `<label class="payopt"><input type="radio" name="pm" value="${o.id}" ${o.id === method ? 'checked' : ''}><span class="pm-ic pm-${o.id === 'stripe' ? 'card' : o.id}" aria-hidden="true"></span><span><b>${o.label}</b><small>${o.sub}</small></span></label>`).join('')}</div>
+      <div class="err" id="payErr" role="alert"></div>
+      <p class="muted" style="font-size:12px;margin-top:12px">${STRIPE_TEST() ? 'Modo de prueba: no se cobra nada. Usa la tarjeta 4242 4242 4242 4242, cualquier fecha futura y cualquier CVC.' : 'Pago seguro con Stripe. La app no ve ni guarda los datos de tu tarjeta.'}</p>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" type="submit" id="payBtn">Pagar ${eur(total)}</button></div>
+    </form>`, m => {
+    const btn = m.querySelector('#payBtn');
+    m.querySelectorAll('[name="pm"]').forEach(r => r.onchange = () => { method = r.value; btn.textContent = method === 'desk' ? 'Confirmar pedido' : `Pagar ${eur(total)}`; });
+    m.querySelector('#payForm').onsubmit = async e => {
+      e.preventDefault();
+      if (method === 'desk'){ closeLayer(); return onPaid('En recepción (pendiente)'); }
+      btn.disabled = true; btn.textContent = 'Abriendo el pago seguro…';
+      try {
+        await sync();
+        const r = await rpc('stripe_checkout', { p_kind:stripe.p_kind, p_plan:stripe.p_plan || null, p_code:stripe.p_code || null, p_items:stripe.p_items || null, p_return:appUrl() });
+        location.assign(r.url);
+      } catch(err){ btn.disabled = false; btn.textContent = `Pagar ${eur(total)}`; m.querySelector('#payErr').textContent = errText(err); }
+    };
+  });
+}
+
 let PROMO = {};
 const planSold = id => LIVE ? ((L.sold || {})[id] || 0) : S.payments.filter(y => y.planId === id).length;
 const codeUses = code => (S.payments || []).filter(y => y.code === code || String(y.concept || '').endsWith(' · código ' + code)).length;
@@ -3837,14 +3909,16 @@ function viewPagos(){
     <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
     ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-    <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button></div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
-  <h2 class="section-t desc">Métodos de pago</h2>
+    <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button>
+    ${!p.recurring && !out && (STRIPE() || !LIVE) && !isAdmin() ? `<button class="linkbtn" data-gift="${p.id}" style="margin-top:8px;align-self:center">Regalar</button>` : ''}</div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
+  ${STRIPE() ? `<h2 class="section-t desc">Métodos de pago</h2>
+  <div class="panel methods-panel"><div class="mrow"><span class="pm-ic pm-card" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>Tarjeta, ${WALLET}</b><small>Pagas en la página segura de Stripe. La app no guarda los datos de tu tarjeta.</small></span></div></div>` : `<h2 class="section-t desc">Métodos de pago</h2>
   <div class="panel methods-panel">
     ${w.cards.map((c,i) => `<div class="mrow"><span class="pm-ic pm-saved" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>${c.brand} ···· ${c.last4}</b><small>Caduca ${c.exp}${i === 0 ? ' · Predeterminada' : ''}</small></span><button class="btn ghost sm" data-delcard="${i}">Quitar</button></div>`).join('')}
     ${w.iban ? `<div class="mrow"><span class="pm-ic pm-sepa" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>Cuenta ···· ${w.iban.slice(-4)}</b><small>Domiciliación SEPA para cuotas</small></span><button class="btn ghost sm" id="delIban">Quitar</button></div>` : ''}
     <div class="mrow"><span class="pm-ic pm-wallet" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>${WALLET} y Bizum</b><small>Disponibles al pagar, sin guardar nada</small></span></div>
     <button class="btn ghost sm" id="addCard" style="align-self:flex-start;margin-top:6px">Añadir tarjeta</button>
-  </div>
+  </div>`}
   <h2 class="section-t desc">Historial de pagos</h2>
   ${mine.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Método</th><th class="r">Importe</th></tr></thead><tbody>
     ${mine.map(p => `<tr><td class="num">${new Date(p.ts).toLocaleDateString('es-ES')}</td><td>${esc(p.concept)}</td><td class="muted">${esc(p.method)}</td><td class="r num">${eur(p.amount)}</td></tr>`).join('')}
@@ -3866,7 +3940,21 @@ function afterPagos(root){
         save(); render(); toast(`Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
       };
     if (amount === 0 && code) return onPaid('Tarjeta regalo');
-    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid });
+    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid,
+      stripe:{ p_kind:'plan', p_plan:p.id, p_code:code } });
+  });
+  // Regalar un bono: se paga y sale un código de un solo uso para ese bono.
+  root.querySelectorAll('[data-gift]').forEach(b => b.onclick = () => {
+    const p = plans().find(x => x.id === b.dataset.gift);
+    checkout({ title:`Regalar ${p.name}`, lines:[[`Tarjeta regalo · ${p.name} (${p.classes} ${U(p.classes)})`, p.price]], total:p.price,
+      stripe:{ p_kind:'gift', p_plan:p.id },
+      onPaid: method => {
+        let code; do { code = 'REGALO-' + Math.random().toString(36).slice(2, 8).toUpperCase(); } while ((S.cfg.codes || []).some(c => c.code === code));
+        S.cfg.codes = [...(S.cfg.codes || []), { code, pct:100, plan:p.id, uses:1, on:true, bought:SOCIOS[me()] || '' }];
+        S.payments.push({ uid:me(), ts:Date.now(), concept:`Tarjeta regalo · ${p.name} (${code})`, amount:p.price, method });
+        notify(me(), `Tu tarjeta regalo está lista. Código: ${code} (${p.name}).`);
+        save(); render(); giftModal({ code, name:`Tarjeta regalo · ${p.name}` });
+      } });
   });
   const pf = root.querySelector('#promoForm');
   if (pf) pf.onsubmit = async e => {
@@ -3883,7 +3971,7 @@ function afterPagos(root){
   const po = root.querySelector('#promoOff'); if (po) po.onclick = () => { PROMO = {}; render(); };
   root.querySelectorAll('[data-delcard]').forEach(b => b.onclick = () => { w.cards.splice(+b.dataset.delcard, 1); save(); render(); toast('Tarjeta eliminada.'); });
   const di = root.querySelector('#delIban'); if (di) di.onclick = () => { w.iban = null; save(); render(); toast('Cuenta eliminada.'); };
-  root.querySelector('#addCard').onclick = () => modal(`<h2>Añadir tarjeta</h2>
+  const ac = root.querySelector('#addCard'); if (ac) ac.onclick = () => modal(`<h2>Añadir tarjeta</h2>
     <label class="field">Número de tarjeta<input id="nc" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242"></label>
     <div class="row2"><label class="field">Caducidad<input id="ne" placeholder="MM/AA" autocomplete="cc-exp"></label><label class="field">CVC<input id="nv" inputmode="numeric" placeholder="123" autocomplete="cc-csc"></label></div>
     <div class="err" id="nerr" role="alert"></div>
@@ -3894,6 +3982,13 @@ function afterPagos(root){
       if (!/^\d{3,4}$/.test(m.querySelector('#nv').value.trim())) return err.textContent = 'El CVC tiene 3 o 4 dígitos.';
       w.cards.push({ brand:brandOf(cc), last4:cc.slice(-4), exp }); closeLayer(); save(); render(); toast('Tarjeta guardada.');
     });
+  const sub = S.subs[me()];
+  if (sub && sub.stripe){
+    const sc2 = root.querySelector('#subCancel'); if (sc2) sc2.onclick = () => modal(`<h2>¿Cancelar la renovación?</h2><p class="muted">Tu cuota sigue activa hasta el ${fmtDate(sub.next)} y después no se vuelve a cobrar.</p>
+      <div class="actions"><button class="btn ghost" data-close>Mantener</button><button class="btn accent" id="m_sc">Cancelar renovación</button></div>`, m => m.querySelector('#m_sc').onclick = () => { closeLayer(); liveOp(() => rpc('stripe_sub_cancel', { p_resume:false }), () => 'Renovación cancelada. No se te volverá a cobrar.'); });
+    const sr2 = root.querySelector('#subResume'); if (sr2) sr2.onclick = () => liveOp(() => rpc('stripe_sub_cancel', { p_resume:true }), () => 'Cuota reactivada.');
+    return;
+  }
   const sc = root.querySelector('#subCancel'); if (sc) sc.onclick = () => modal(`<h2>¿Cancelar la renovación?</h2><p class="muted">Tu cuota sigue activa hasta el ${fmtDate(S.subs[me()].next)} y después no se vuelve a cobrar.</p>
     <div class="actions"><button class="btn ghost" data-close>Mantener</button><button class="btn accent" id="m_sc">Cancelar renovación</button></div>`, m => m.querySelector('#m_sc').onclick = () => { S.subs[me()].cancelled = true; notify(ADMIN, `${SOCIOS[me()]} ha cancelado la renovación de su cuota.`); closeLayer(); save(); render(); toast('Renovación cancelada.'); });
   const sr = root.querySelector('#subResume'); if (sr) sr.onclick = () => { S.subs[me()].cancelled = false; save(); render(); toast('Cuota reactivada.'); };
@@ -3960,7 +4055,7 @@ function afterTienda(root){
   const buy = root.querySelector('#buy');
   if (buy) buy.onclick = () => {
     const total = S.cart.reduce((s,l) => s + l.price*l.qty, 0);
-    checkout({ title:'Pagar pedido', allowDesk:true, total,
+    checkout({ title:'Pagar pedido', allowDesk:true, total, stripe:{ p_kind:'shop', p_items:S.cart.map(l => ({ id:l.id, size:l.size, qty:l.qty })) },
       lines: S.cart.map(l => [`${l.qty} × ${l.name}${l.size ? ' (' + l.size + ')' : ''}`, l.price*l.qty]),
       onPaid: method => {
         const items = S.cart.map(l => ({ id:l.id, size:l.size, qty:l.qty }));
@@ -4487,6 +4582,42 @@ function mailBox(){
     <p class="muted" style="font-size:12.5px;margin:8px 0 0">La prueba llega a «Las respuestas llegan a» (o, si está vacío, al email de tu cuenta).</p>
     <p class="muted" id="ml_msg" role="status" style="font-size:13px;margin:8px 0 0"></p></div>`;
 }
+// Pagos con Stripe. La clave secreta se guarda en el servidor y nunca vuelve a la app: solo sus 4 últimos caracteres.
+function stripeBox(){
+  const st = L.stripe || {};
+  return `<div class="aj-card" style="margin-top:14px">
+    <p style="font-size:14px;margin:0 0 10px">${st.on ? (st.mode === 'live' ? '<span class="status ok">Conectado · cobros reales</span>' : '<span class="status wait">Conectado · modo de prueba (no se cobra nada)</span>') : '<span class="status">Sin conectar: los clientes no pueden pagar desde la app</span>'}</p>
+    <label class="field">Clave secreta de Stripe<input id="st_key" type="password" autocomplete="off" placeholder="${st.key ? 'Guardada (' + esc(st.key) + '). Pega otra para cambiarla' : 'sk_test_… o sk_live_…'}"></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" id="st_save">Guardar clave</button>${st.on ? `<button type="button" class="btn ghost sm" id="st_test">Comprobar conexión</button><button type="button" class="linkbtn" id="st_off">Desconectar Stripe</button>` : ''}</div>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">En Stripe: Desarrolladores → Claves de API → Clave secreta → Revelar. Con sk_test_ todo es de prueba; con sk_live_ se cobra de verdad.</p>
+    <p class="muted" id="st_msg" role="status" style="font-size:13px;margin:8px 0 0"></p></div>`;
+}
+function bindStripeBox(root){
+  const save = root.querySelector('#st_save'); if (!save) return;
+  const say = t => { const o = document.querySelector('#st_msg'); if (o) o.textContent = t; };
+  const store = async (key, done) => {
+    save.disabled = true;
+    try { L.stripe = await rpc('admin_stripe_save', { p_key:key }); payFooter(); render(); say(done); }
+    catch(e){ save.disabled = false; say(errText(e)); }
+  };
+  save.onclick = () => {
+    const key = root.querySelector('#st_key').value.trim();
+    if (!key) return say('Pega la clave secreta de Stripe.');
+    if (/^pk_/.test(key)) return say('Esa es la clave publicable (pk_). Aquí va la clave secreta, la que empieza por sk_test_ o sk_live_.');
+    if (!/^(sk|rk)_(test|live)_\w+$/.test(key)) return say('La clave secreta empieza por sk_test_ (prueba) o sk_live_ (cobros reales). Cópiala entera.');
+    store(key, 'Clave guardada. Pulsa «Comprobar conexión».');
+  };
+  const off = root.querySelector('#st_off');
+  if (off) off.onclick = () => store('borrar', 'Stripe desconectado: los clientes ya no pueden pagar desde la app.');
+  const test = root.querySelector('#st_test');
+  if (test) test.onclick = async () => {
+    test.disabled = true; say('Comprobando…');
+    try {
+      const r = await rpc('admin_stripe_test', {}); test.disabled = false;
+      say(`Conectado con la cuenta «${r.name || 'sin nombre'}» en ${r.mode === 'live' ? 'modo activo (cobros reales)' : 'modo de prueba'}. En el extracto del banco saldrá: ${r.descriptor || '(sin definir: ponlo en Stripe)'}.${r.mode === 'live' && !r.charges ? ' Ojo: Stripe todavía no permite cobrar en esta cuenta; revisa los avisos en tu panel de Stripe.' : ''}`);
+    } catch(e){ test.disabled = false; say(errText(e)); }
+  };
+}
 function bindMailBox(root){
   const save = root.querySelector('#ml_save'), test = root.querySelector('#ml_test');
   if (!save) return;
@@ -4558,9 +4689,14 @@ function viewAjustes(){
         ${fld('Válido hasta', `codes.${i}.until`, c.until, 'type="date"')}
         ${sel('Vale para', `codes.${i}.plan`, c.plan || '', [['', 'Cualquier bono'], ...d.plans.map(p => [p.id, p.name || 'Bono sin nombre'])])}
         ${num('Usos máximos', `codes.${i}.uses`, c.uses, 1, 9999, 'placeholder="Sin límite"')}
-      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}${c.code ? `<span class="muted" style="font-size:13px">Usado ${codeUses(c.code)}${c.uses ? ' de ' + c.uses : ''} ${codeUses(c.code) === 1 ? 'vez' : 'veces'}</span>` : ''}</div><button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button></div></div>`).join('')}
+      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}${c.code ? `<span class="muted" style="font-size:13px">Usado ${codeUses(c.code)}${c.uses ? ' de ' + c.uses : ''} ${codeUses(c.code) === 1 ? 'vez' : 'veces'}</span>` : ''}${c.bought !== undefined ? `<span class="muted" style="font-size:13px">Tarjeta regalo comprada en la app${c.bought ? ' por ' + esc(c.bought) : ''}</span>` : ''}</div>${c.bought !== undefined ? '' : `<button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button>`}</div></div>`).join('')}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" data-act="add-code">Añadir código</button><button type="button" class="btn ghost sm" data-act="add-gift">Crear código de tarjeta regalo</button></div>
     </section>
+
+    ${LIVE ? `<section class="aj-sec" id="aj_stripe"><h2>Pagos con tarjeta (Stripe)</h2>
+      <p class="muted">Con Stripe conectado, los clientes pagan bonos, cuotas, tarjetas regalo y pedidos de la tienda con tarjeta, Apple Pay o Google Pay. Las cuotas mensuales se cobran cada mes el mismo día en que se contrataron. El dinero llega a tu cuenta de Stripe.</p>
+      ${stripeBox()}
+    </section>` : ''}
 
     <section class="aj-sec" id="aj_remind"><h2>Recordatorio de ${SEC.units}</h2>
       <p class="muted">El día anterior, a la hora que elijas, cada persona con reserva recibe un aviso en la app y un correo con la ${SEC.unit}, la hora y hasta cuándo puede cancelar sin perderla. A la lista de espera no le llega nada.</p>
@@ -4666,7 +4802,7 @@ function afterAjustes(root){
   const d = cfgDraft;
   bindLogout(root);
   const stk = root.querySelector('#aj_sticker'); if (stk) stk.onclick = printSticker;
-  if (LIVE) bindMailBox(root);
+  if (LIVE){ bindMailBox(root); bindStripeBox(root); }
   root.querySelectorAll('[data-photo]').forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     try {

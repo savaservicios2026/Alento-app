@@ -26,7 +26,7 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 - Reservas, lista de espera, devoluciones al bono y promoción automática se deciden en el servidor con la clase bloqueada (`for update`), así que dos personas no pueden coger la última plaza a la vez.
 - Los socios no ven quién más está apuntado, solo cuántas plazas quedan.
 - Multicentro: cada fila lleva `center_id`; el centro de cada app se fija en `config.json`.
-- `centers.test_payments = true`: los pagos de la app son de prueba y suman clases. Ponlo a `false` cuando se conecte una pasarela real; mientras, recepción suma clases con «Añadir clases» en la ficha.
+- `centers.test_payments = true`: sin Stripe conectado, los pagos de la app son de prueba y suman clases. Con Stripe conectado se cobra por Stripe (ver abajo). Recepción sigue sumando clases cobradas en el mostrador con «Añadir clases» en la ficha.
 - Cada 20 s la app solo pregunta `my_rev()` (contador de cambios del centro, subido por triggers) y descarga `hydrate()` cuando cambia o cada 10 min. Foto y firma viajan como "@huella" y se piden una vez con `client_media()`.
 - En `cfg` se guardan también los Ajustes de Recepción: equipo (`staff`), bonos (`plans`, con `until` y `limit` para preventa), códigos (`codes`, ocultos a los socios), clases de prueba al registrarse (`trial`) y fecha de apertura (`open`, el horario empieza ese día).
 
@@ -54,6 +54,13 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 - pg_cron ejecuta `send_reminders()` cada hora (minuto 5, trabajo «recordatorios-clases»). Cuando en Madrid ya es la hora elegida, cada reserva confirmada de mañana sin `bookings.reminded` recibe un aviso en la app (`notifs`) y, si hay correo configurado y la persona no lo ha quitado en Mi ficha (`ficha.noRemind`), un correo por la API de Brevo con pg_net (`send_mail`). Quien entra desde la lista de espera más tarde lo recibe en la hora siguiente.
 - Correo: tabla `mail_settings` (clave de Brevo, remitente, respuestas), sin acceso desde la app. Recepción la rellena en Ajustes (`admin_mail_save`, la clave solo vuelve como «…últimos 4»), y `admin_mail_test` + `admin_mail_status` mandan un correo de prueba a su email y leen la respuesta de Brevo.
 - El remitente tiene que ser de un dominio autenticado en Brevo (alentopilates.es: registros DNS en Dinahosting). Brevo gratis: 300 correos al día.
+
+### Pagos reales con Stripe
+- Sin servidor aparte: la base de datos llama a la API de Stripe con la extensión `http` (versión de API fijada: 2025-03-31.basil). La clave secreta va en la tabla `stripe_settings` (sin acceso desde la app); recepción la pega en Ajustes → «Pagos con tarjeta (Stripe)» (`admin_stripe_save`, «borrar» desconecta) y la comprueba con `admin_stripe_test` (nombre de la cuenta, texto del extracto y modo). `sk_test_…` = modo de prueba; `sk_live_…` = cobros reales.
+- Compra: `stripe_checkout(kind, plan, code, items, return)` calcula el precio en el servidor (bono con código, tienda con precios de Ajustes) y crea una sesión de Stripe Checkout; la app abre su enlace. Tipos: `plan` (bono, o cuota si el bono es `recurring`), `gift` (regalar un bono: al pagar sale un código `REGALO-XXXXXX` del 100 % y un uso para ese bono, guardado en `cfg.codes` con `bought`), `shop` (pedido de la tienda).
+- Vuelta: Stripe redirige a `app/?pago=cs_…` y la app llama a `stripe_confirm(id)`, que pregunta a Stripe y, si está pagado, apunta el cobro una sola vez (`payments.stripe_ref` único) con `stripe_fulfil`. Si la persona no vuelve, pg_cron («stripe-pagos», cada 2 min) ejecuta `stripe_sync()`. `?pago=no` = cancelado.
+- Cuotas: suscripción mensual de Stripe, cobrada de fecha a fecha (el día en que se contrató). Un código promocional en una cuota es un cupón de Stripe de una vez (solo primer mes). Cada hora (minuto 20, «stripe-cuotas») `stripe_renewals()` apunta los recibos pagados nuevos y suma las clases del mes, avisa si un cobro falla (past_due) y quita la cuota si Stripe la da por terminada. «Cancelar renovación» = `stripe_sub_cancel(false)` (cancel_at_period_end). `admin_baja` cancela la suscripción en Stripe.
+- Con Stripe conectado, `buy_plan` solo acepta lo que sale gratis (códigos del 100 %) y `shop_order` solo pedidos «En recepción». Sin Stripe, `centers.test_payments` sigue decidiendo si los pagos de la app son de prueba.
 
 ## Pendiente
 
