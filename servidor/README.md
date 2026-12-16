@@ -49,8 +49,14 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 - Contabilidad: ingresos de `payments` (forma de pago agrupada en Efectivo, Tarjeta, Bizum, Transferencia, Otros), gastos en `expenses` (`admin_expense`, `admin_expense_del`), cobros a mano con `admin_income`. Excel (CSV con «;»).
 - Tienda: productos en `cfg.products` [{id, name, price, sizes, desc, cat, photo, on}], fotos en el bucket público `tienda`. `shop_order` pone el precio desde cfg y crea el pedido (`orders`) y el cobro; `admin_order_status` (pendiente, listo, entregado, cancelado).
 
+### Recordatorio de clases el día anterior
+- Ajustes → «Recordatorio de clases»: `cfg.remind` {on, hour}. `cfg.url` (enlace de la app para el botón del correo) se guarda solo al guardar Ajustes.
+- pg_cron ejecuta `send_reminders()` cada hora (minuto 5, trabajo «recordatorios-clases»). Cuando en Madrid ya es la hora elegida, cada reserva confirmada de mañana sin `bookings.reminded` recibe un aviso en la app (`notifs`) y, si hay correo configurado y la persona no lo ha quitado en Mi ficha (`ficha.noRemind`), un correo por la API de Brevo con pg_net (`send_mail`). Quien entra desde la lista de espera más tarde lo recibe en la hora siguiente.
+- Correo: tabla `mail_settings` (clave de Brevo, remitente, respuestas), sin acceso desde la app. Recepción la rellena en Ajustes (`admin_mail_save`, la clave solo vuelve como «…últimos 4»), y `admin_mail_test` + `admin_mail_status` mandan un correo de prueba a su email y leen la respuesta de Brevo.
+- El remitente tiene que ser de un dominio autenticado en Brevo (alentopilates.es: registros DNS en Dinahosting). Brevo gratis: 300 correos al día.
+
 ## Pendiente
 
 - Archivos adjuntos: de momento se guarda solo el nombre (falta Supabase Storage).
-- Notificaciones push y recordatorios por email.
+- Notificaciones push.
 - Firma del QR en el servidor (ahora la clave va en la app).

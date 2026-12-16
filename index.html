@@ -3102,7 +3102,7 @@ const ERRS = {
   ALREADY:'Ya estás apuntada a esta clase.', FORBIDDEN:'No tienes permiso para hacer esto.', NO_SESSION:'Tu sesión ha caducado. Vuelve a entrar.',
   CLOCK_STATE:'Ese fichaje no encaja con el anterior. Recarga la app.', NOTE_REQUIRED:'Escribe el motivo.', FUTURE:'La hora no puede ser futura.',
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.',
-  BAD_CODE:'Ese código no existe o ya ha caducado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.'
+  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.'
 };
 const errText = e => { const m = (e && e.message) || ''; const k = Object.keys(ERRS).find(x => m.includes(x)); return k ? ERRS[k] : 'No se ha podido conectar con el servidor. Revisa la conexión e inténtalo de nuevo.'; };
 function authErr(e){
@@ -3154,7 +3154,7 @@ async function loadMedia(ids){
   } catch(e){}
 }
 const cfgPayload = () => ({ sector:S.cfg.sector, cap:CAP, wait:WAIT_MAX, cancel:CANCEL_H, unit:SEC.unit,
-  staff:S.cfg.staff, plans:S.cfg.plans, codes:S.cfg.codes, trial:S.cfg.trial || 0, open:S.cfg.open || '', contact:S.cfg.contact || {}, rewards:S.cfg.rewards || [], products:S.cfg.products });
+  staff:S.cfg.staff, plans:S.cfg.plans, codes:S.cfg.codes, trial:S.cfg.trial || 0, open:S.cfg.open || '', contact:S.cfg.contact || {}, rewards:S.cfg.rewards || [], products:S.cfg.products, remind:S.cfg.remind || { on:false, hour:18 }, url:appUrl() });
 const weekPayload = () => Object.fromEntries(Object.entries(WEEK).map(([d, list]) => [d, list.map(([t, type, instr, level, cap]) => [t, type, instr, level, cap || (TYPES[type] && TYPES[type].cap) || CAP])]));
 const isTyping = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.value; };
 
@@ -3189,7 +3189,7 @@ function applyHydrate(h){
   });
   S.msgs = (h.messages || []).map(m => ({ id:'d' + m.id, _db:m.id, _r:m.read, thread:m.thread, from:m.from_center ? 'centro' : m.thread, text:m.text, ts:m.ts, read:m.read, kind:m.kind, cat:m.cat }));
   S.notifs = (h.notifs || []).map(n => ({ _db:n.id, _r:n.read, uid:S.user, text:n.text, ts:n.ts, read:n.read }));
-  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; S.clock = h.clock || []; L.worker = p.worker || {};
+  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; L.mail = h.mail || {}; S.clock = h.clock || []; L.worker = p.worker || {};
   S.payments = (h.payments || []).map(y => ({ _db:y.id, uid:y.uid, concept:y.concept, amount:+y.amount, method:y.method, ts:y.ts }));
   S.accessLog = (h.access || []).map(a => ({ _db:a.id, uid:a.uid, ok:a.ok, title:a.title, manual:a.manual, ts:a.ts }));
   S.orders = (h.orders || []).map(o => ({ ...o, total:+o.total })); L.rewards = h.rewards || [];
@@ -3814,25 +3814,28 @@ function checkout({ title, lines, total, onPaid, allowDesk, recurring }){
 
 let PROMO = {};
 const planSold = id => LIVE ? ((L.sold || {})[id] || 0) : S.payments.filter(y => y.planId === id).length;
-const codePct = code => { const c = (S.cfg.codes || []).find(x => x.code === code && x.on !== false && !(x.until && x.until < ymd(new Date()))); return c ? c.pct : null; };
+const codeUses = code => (S.payments || []).filter(y => y.code === code || String(y.concept || '').endsWith(' · código ' + code)).length;
+const codeInfo = code => { const c = (S.cfg.codes || []).find(x => x.code === code && x.on !== false && !(x.until && x.until < ymd(new Date())) && !(x.uses && codeUses(code) >= x.uses)); return c ? { pct:c.pct, plan:c.plan || null } : null; };
+const promoFor = p => PROMO.pct && (!PROMO.plan || PROMO.plan === p.id) ? PROMO.pct : 0;
+const promoLabel = () => { const pl = PROMO.plan && plans().find(p => p.id === PROMO.plan); return pl ? (PROMO.pct >= 100 ? `«${pl.name}» gratis` : `−${PROMO.pct} % en «${pl.name}»`) : `−${PROMO.pct} %`; };
 function viewPagos(){
   const mine = S.payments.filter(p => p.uid === me()).sort((a,b) => b.ts - a.ts);
   const n = S.credits[me()] || 0, w = walletOf(me()), sub = S.subs[me()];
   const subPlan = sub && (plans().find(p => p.id === sub.plan) || DEFAULT_PLANS.find(p => p.id === sub.plan) || { name:'Cuota mensual', price:0 });
   const shown = plans().filter(planOpen).sort((a, b) => !!(b.until || b.limit) - !!(a.until || a.limit)), today = ymd(new Date());
   const codesOn = isAdmin() || !LIVE ? (S.cfg.codes || []).some(c => c.on !== false && !(c.until && c.until < today)) : !!S.cfg.has_codes;
-  const price = p => PROMO.pct ? Math.round(p.price * (100 - PROMO.pct)) / 100 : p.price;
+  const price = p => promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price;
   return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.</p></div></div>
   ${sub ? `<div class="panel subcard"><div style="min-width:0"><div class="desc muted">Tu cuota mensual</div><h2>${subPlan.name} · ${eur(subPlan.price)}/mes</h2>
     <p class="muted" style="margin:2px 0 0;font-size:13.5px">${sub.cancelled ? `Cancelada. Sigue activa hasta el ${fmtDate(sub.next)}.` : `Próximo cargo el ${fmtDate(sub.next)} · ${esc(sub.method)}`}</p></div>
     ${sub.cancelled ? '<button class="btn sm" id="subResume">Reactivar</button>' : '<button class="btn ghost sm" id="subCancel">Cancelar renovación</button>'}</div>` : ''}
   <h2 class="section-t desc">Bonos y cuotas</h2>
-  ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: −${PROMO.pct} %</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
+  ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: ${esc(promoLabel())}</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
     : `<input id="promoIn" placeholder="¿Tienes un código promocional?" autocapitalize="characters" aria-label="Código promocional"><button class="btn ghost sm">Aplicar</button>`}</form>` : ''}
   <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
-    <div class="desc muted">${esc(p.name)}</div><div class="price num">${PROMO.pct ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
-    ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : `Quedan ${left}`) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
+    ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button></div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
   <h2 class="section-t desc">Métodos de pago</h2>
@@ -3850,29 +3853,32 @@ function viewPagos(){
 function afterPagos(root){
   const w = walletOf(me());
   root.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => {
-    const p = plans().find(x => x.id === b.dataset.plan), code = PROMO.pct ? PROMO.code : null;
-    const amount = code ? Math.round(p.price * (100 - PROMO.pct)) / 100 : p.price;
+    const p = plans().find(x => x.id === b.dataset.plan), pct = promoFor(p), code = pct ? PROMO.code : null;
+    const amount = code ? Math.round(p.price * (100 - pct)) / 100 : p.price;
     const lines = [[`${p.name} · ${p.classes} ${U(p.classes)}${p.recurring ? ' al mes' : ''}`, p.price]];
-    if (code) lines.push([`Código ${code} (−${PROMO.pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
-    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring,
-      onPaid: method => {
+    if (code) lines.push([`Código ${code} (−${pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
+    const onPaid = method => {
         if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code }), n => { PROMO = {}; return `Listo. Tienes ${n} ${U(n)} en tu bono.`; });
         S.credits[me()] += p.classes; PROMO = {};
-        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id });
+        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id, code });
         if (p.recurring) S.subs[me()] = { plan:p.id, since:Date.now(), next:nextMonth(), method };
         notify(me(), `Pago recibido: ${p.name} (${eur(amount)}). Se han añadido ${p.classes} ${U(p.classes)} a tu bono.`);
         save(); render(); toast(`Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
-      }});
+      };
+    if (amount === 0 && code) return onPaid('Tarjeta regalo');
+    checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid });
   });
   const pf = root.querySelector('#promoForm');
   if (pf) pf.onsubmit = async e => {
     e.preventDefault();
     const code = (root.querySelector('#promoIn').value || '').trim().toUpperCase(); if (!code) return;
-    let pct = null;
-    if (LIVE){ try { pct = await rpc('check_code', { p_code:code }); } catch(err){ return toast(errText(err)); } }
-    else pct = codePct(code);
-    if (!pct) return toast(ERRS.BAD_CODE);
-    PROMO = { code, pct }; render(); toast(`Código aplicado: −${pct} % en tu compra.`);
+    let info = null;
+    if (LIVE){ try { info = await rpc('check_code', { p_code:code }); } catch(err){ return toast(errText(err)); } }
+    else info = codeInfo(code);
+    if (typeof info === 'number') info = { pct:info };
+    if (!info || !info.pct) return toast(ERRS.BAD_CODE);
+    PROMO = { code, pct:info.pct, plan:info.plan || null }; render();
+    toast(PROMO.plan && PROMO.pct >= 100 ? `Tarjeta regalo aplicada: ${promoLabel()}. Pulsa «Comprar» para añadirla a tu bono.` : `Código aplicado: ${promoLabel()}.`);
   };
   const po = root.querySelector('#promoOff'); if (po) po.onclick = () => { PROMO = {}; render(); };
   root.querySelectorAll('[data-delcard]').forEach(b => b.onclick = () => { w.cards.splice(+b.dataset.delcard, 1); save(); render(); toast('Tarjeta eliminada.'); });
@@ -4296,6 +4302,7 @@ function fichaHTML(uid, viewer){
     ${adm && LIVE && !c._cuenta ? `<p class="muted" style="font-size:13px;margin:0 0 10px">Todavía no ha creado su cuenta en la app. Cuando se registre con ${c.email ? esc(c.email) : 'su email'}, verá esta ficha.</p>` : ''}
     ${adm ? `<div class="kpis"><div><b class="num">${S.credits[uid] || 0}</b><span>${SEC.units} en el bono</span><button class="linkbtn" id="f_credits">Añadir ${SEC.units}</button></div><div><b class="num">${booked}</b><span>reservas próximas</span></div><div><b class="num">${eur(paid)}</b><span>pagado en total</span></div></div>` : ''}
     <section class="fsec"><h3>Datos personales <button class="btn ghost sm" id="f_edit" style="margin-left:auto">Editar datos</button></h3><dl class="dl">${row('DNI / NIE', c.dni)}${row('Fecha de nacimiento', c.nac && fmtDay(c.nac,{day:'numeric',month:'long',year:'numeric'}))}${row('Teléfono', c.tel)}${row('Email', c.email)}${row('Dirección', c.dir)}${c.tutor ? row('Tutor legal', c.tutor.nombre + ' · ' + c.tutor.dni) : ''}</dl></section>
+    <section class="fsec"><h3>Avisos</h3><label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="f_remind" ${c.noRemind ? '' : 'checked'} style="margin-top:3px"> <span>${adm ? 'Recibe' : 'Recibir'} por correo el recordatorio de ${adm ? 'sus' : 'mis'} ${SEC.units} el día anterior${S.cfg.remind && S.cfg.remind.on ? '' : ' <span class="muted">(el centro aún no lo tiene activado)</span>'}</span></label><p class="muted" style="font-size:12.5px;margin:6px 0 0">El aviso dentro de la app llega siempre.</p></section>
     <section class="fsec"><h3>Contacto de emergencia</h3><dl class="dl">${row('Nombre', c.emerg.nombre)}${row('Teléfono', c.emerg.tel)}${row('Relación', c.emerg.rel)}</dl></section>
     <section class="fsec"><h3>Salud <span class="tagreq req">Dato sensible</span></h3>
       <p class="muted" style="font-size:12.5px;margin:-4px 0 10px">Visible solo para instructores y dirección${c.docs.salud && c.docs.salud.ok ? '' : '. Sin consentimiento firmado: no se debe usar hasta que lo firme'}.</p>
@@ -4377,6 +4384,8 @@ function editModal(uid){
 function bindFicha(root, uid, viewer){
   const c = S.clients[uid], adm = viewer === ADMIN;
   root.querySelector('#f_edit').onclick = () => editModal(uid);
+  const rmd = root.querySelector('#f_remind');
+  if (rmd) rmd.onchange = () => { if (rmd.checked) delete c.noRemind; else c.noRemind = true; save(); render(); toast(rmd.checked ? 'Recibirás el recordatorio por correo.' : 'Ya no recibirás el recordatorio por correo.'); };
   const ph = root.querySelector('#f_photo');
   ph.onchange = async () => {
     const f = ph.files[0]; if (!f) return;
@@ -4460,9 +4469,54 @@ const DOW = [[1,'L','lunes'],[2,'M','martes'],[3,'X','miércoles'],[4,'J','jueve
 function newDraft(){
   const d = clone({ ...S.cfg, week:WEEK, staff:Object.values(INSTR).map(x => x.name), plans:plans(), codes:S.cfg.codes || [] });
   d.trial = d.trial || 0; d.open = d.open || ''; d.contact = { dir:'', tel:'', wa:'', insta:'', ...(d.contact || {}) };
-  d.rewards = clone(S.cfg.rewards || []); d.products = clone(shopProducts());
+  d.rewards = clone(S.cfg.rewards || []); d.products = clone(shopProducts()); d.remind = { on:false, hour:18, ...(S.cfg.remind || {}) };
   Object.values(d.week).forEach(list => list.forEach(r => { if (!r[4]) r[4] = (TYPES[r[1]] && TYPES[r[1]].cap) || CAP; }));
   return d;
+}
+// Correo de salida (Brevo). La clave nunca vuelve a la app: solo sus 4 últimos caracteres.
+function mailBox(){
+  const m = L.mail || {}, ok = !!(m.key && m.sender);
+  return `<div class="aj-card" style="margin-top:14px"><h3 style="margin:0 0 4px;font-size:15px">Correo de envío (Brevo)</h3>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">${ok ? `Configurado: los correos salen de <b>${esc(m.sender)}</b>${m.reply_to ? ` y las respuestas llegan a <b>${esc(m.reply_to)}</b>` : ''}.` : 'Sin configurar: de momento solo se envía el aviso dentro de la app.'}</p>
+    <div class="aj-grid">
+      <label class="field">Clave API de Brevo<input id="ml_key" type="password" autocomplete="off" placeholder="${m.key ? 'Guardada (' + esc(m.key) + '). Déjala vacía para no cambiarla' : 'xkeysib-…'}"></label>
+      <label class="field">Remitente<input id="ml_from" type="email" value="${esc(m.sender || '')}" placeholder="hola@alentopilates.es"></label>
+      <label class="field">Las respuestas llegan a<input id="ml_reply" type="email" value="${esc(m.reply_to || '')}" placeholder="Tu email"></label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" id="ml_save">Guardar correo</button>${ok ? `<button type="button" class="btn ghost sm" id="ml_test">Enviarme un correo de prueba</button>` : ''}</div>
+    <p class="muted" id="ml_msg" role="status" style="font-size:13px;margin:8px 0 0"></p></div>`;
+}
+function bindMailBox(root){
+  const save = root.querySelector('#ml_save'), test = root.querySelector('#ml_test');
+  if (!save) return;
+  const v = id => root.querySelector(id).value.trim(), say = t => { const o = document.querySelector('#ml_msg'); if (o) o.textContent = t; };
+  save.onclick = async () => {
+    const key = v('#ml_key'), from = v('#ml_from'), reply = v('#ml_reply');
+    if (key && !/^xkeysib-/.test(key)) return say('La clave de Brevo empieza por «xkeysib-». Cópiala entera desde Brevo → SMTP y API → Claves API.');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from)) return say('Escribe el email remitente (por ejemplo hola@alentopilates.es).');
+    if (reply && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reply)) return say('El email para respuestas no es válido.');
+    if (!key && !(L.mail && L.mail.key)) return say('Pega la clave API de Brevo.');
+    save.disabled = true;
+    try { L.mail = await rpc('admin_mail_save', { p_key:key, p_sender:from, p_reply:reply }); render(); say('Correo guardado. Pulsa «Enviarme un correo de prueba» para comprobarlo.'); }
+    catch(e){ save.disabled = false; say(errText(e)); }
+  };
+  if (test) test.onclick = async () => {
+    test.disabled = true; say('Enviando…');
+    try {
+      const id = await rpc('admin_mail_test', {});
+      let r = null;
+      for (let i = 0; i < 10 && !r; i++){ await new Promise(ok => setTimeout(ok, 1500)); r = await rpc('admin_mail_status', { p_id:id }); }
+      test.disabled = false;
+      if (!r) return say('Brevo no ha contestado todavía. Mira tu correo en unos minutos (y la carpeta de spam).');
+      const c = String(r.content || r.error || '');
+      if (r.status >= 200 && r.status < 300) return say(`Enviado a ${r.to}. Míralo en tu correo (si no está, en spam o promociones).`);
+      if (/unrecogni[sz]ed IP|IP address/i.test(c)) return say('Brevo ha bloqueado el envío porque no reconoce el servidor. En Brevo ve a Seguridad → IP autorizadas y desactiva el bloqueo de IP. Después vuelve a probar.');
+      if (r.status === 401) return say('Brevo dice que la clave no es correcta. Crea otra en Brevo → SMTP y API → Claves API y pégala aquí.');
+      if (/sender/i.test(c)) return say('Brevo no acepta ese remitente. Tiene que ser un email de tu dominio ya verificado en Brevo (Remitentes, dominios e IP dedicadas → Dominios).');
+      if (/not.*activated|account.*(suspend|blocked)|permission/i.test(c)) return say('Tu cuenta de Brevo todavía no puede enviar (está en revisión). Suele activarse en unas horas.');
+      say(`Brevo ha respondido con un error (${r.status || 'sin respuesta'}): ${c.slice(0, 200)}`);
+    } catch(e){ test.disabled = false; say(errText(e)); }
+  };
 }
 function viewAjustes(){
   if (!cfgDraft){ cfgDraft = newDraft(); cfgBase = JSON.stringify(cfgDraft); }
@@ -4496,13 +4550,24 @@ function viewAjustes(){
         ${num(`${cap1(SEC.units)} de prueba gratis al registrarse`, 'trial', d.trial, 0, 10)}
       </div>
       <h3 style="margin:18px 0 0;font-size:15px">Códigos promocionales</h3>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Descuento en la compra de bonos (en las cuotas, solo el primer mes).</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Descuento en la compra de bonos (en las cuotas, solo el primer mes). Para una tarjeta regalo, pulsa «Crear código de tarjeta regalo»: sale un código del 100 % para la clase suelta que solo se puede usar una vez. Guarda los cambios y escríbelo en la tarjeta.</p>
       ${d.codes.map((c, i) => `<div class="aj-card"><div class="aj-grid">
         ${fld('Código', `codes.${i}.code`, c.code, 'data-up placeholder="ALENTO20" autocapitalize="characters"')}
         ${num('Descuento (%)', `codes.${i}.pct`, c.pct, 1, 100)}
         ${fld('Válido hasta', `codes.${i}.until`, c.until, 'type="date"')}
-      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}</div><button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button></div></div>`).join('')}
-      <button type="button" class="btn ghost sm" data-act="add-code" style="margin-top:12px">Añadir código</button>
+        ${sel('Vale para', `codes.${i}.plan`, c.plan || '', [['', 'Cualquier bono'], ...d.plans.map(p => [p.id, p.name || 'Bono sin nombre'])])}
+        ${num('Usos máximos', `codes.${i}.uses`, c.uses, 1, 9999, 'placeholder="Sin límite"')}
+      </div><div class="aj-row"><div class="aj-checks" style="margin:0">${chk('Activo', `codes.${i}.on`, c.on !== false)}${c.code ? `<span class="muted" style="font-size:13px">Usado ${codeUses(c.code)}${c.uses ? ' de ' + c.uses : ''} ${codeUses(c.code) === 1 ? 'vez' : 'veces'}</span>` : ''}</div><button type="button" class="linkbtn" data-act="del-code" data-i="${i}">Quitar código</button></div></div>`).join('')}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" data-act="add-code">Añadir código</button><button type="button" class="btn ghost sm" data-act="add-gift">Crear código de tarjeta regalo</button></div>
+    </section>
+
+    <section class="aj-sec" id="aj_remind"><h2>Recordatorio de ${SEC.units}</h2>
+      <p class="muted">El día anterior, a la hora que elijas, cada persona con reserva recibe un aviso en la app y un correo con la ${SEC.unit}, la hora y hasta cuándo puede cancelar sin perderla. A la lista de espera no le llega nada.</p>
+      <div class="aj-checks">${chk('Enviar el recordatorio el día anterior', 'remind.on', d.remind.on)}</div>
+      <div class="grid2">
+        <label class="field">Hora del envío (día anterior)<select data-p="remind.hour" data-int>${Array.from({ length:15 }, (_, i) => i + 8).map(h => `<option value="${h}" ${h === +d.remind.hour ? 'selected' : ''}>${h}:00</option>`).join('')}</select></label>
+      </div>
+      ${LIVE ? mailBox() : '<p class="muted" style="font-size:13px;margin:10px 0 0">En la demo no se envían avisos ni correos.</p>'}
     </section>
 
     <section class="aj-sec"><h2>Página pública y pegatina</h2>
@@ -4600,6 +4665,7 @@ function afterAjustes(root){
   const d = cfgDraft;
   bindLogout(root);
   const stk = root.querySelector('#aj_sticker'); if (stk) stk.onclick = printSticker;
+  if (LIVE) bindMailBox(root);
   root.querySelectorAll('[data-photo]').forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     try {
@@ -4625,6 +4691,7 @@ function afterAjustes(root){
     else if (el.hasAttribute('data-up')) v = el.value = el.value.toUpperCase().replace(/\s/g, '');
     else if (el.hasAttribute('data-list')) v = el.value.split(',').map(x => x.trim()).filter(Boolean);
     else if (/\.recurring$/.test(el.dataset.p)) v = el.value === '1';
+    else if (el.hasAttribute('data-int')) v = parseInt(el.value, 10);
     setPath(d, el.dataset.p, v);
   });
   root.querySelectorAll('[data-move]').forEach(el => el.onchange = () => {
@@ -4636,6 +4703,14 @@ function afterAjustes(root){
     const i = +b.dataset.i, keys = staff(d.staff);
     switch (b.dataset.act){
       case 'add-code': d.codes.push({ code:'', pct:10 }); break;
+      case 'add-gift': {
+        const one = d.plans.filter(p => p.on !== false && !p.recurring).sort((a, b) => (a.classes - b.classes) || (a.price - b.price))[0];
+        if (!one) return toastErr('Crea primero un bono de una clase (por ejemplo, «Clase suelta»).');
+        const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let k;
+        do { k = 'REGALO-' + Array.from({ length:5 }, () => A[Math.floor(Math.random() * A.length)]).join(''); } while (d.codes.some(c => c.code === k));
+        const until = new Date(); until.setFullYear(until.getFullYear() + 1);
+        d.codes.push({ code:k, pct:100, uses:1, plan:one.id, until:ymd(until), on:true }); break;
+      }
       case 'add-reward': d.rewards.push({ id:'r' + Date.now().toString(36), name:'', n:8, period:'mes', credits:1 }); break;
       case 'del-reward': d.rewards.splice(i, 1); break;
       case 'add-prod': d.products.push({ id:'x' + Date.now().toString(36), name:'', price:0, sizes:[], cat:SHOP_CATS[1] }); break;
@@ -4672,6 +4747,8 @@ function afterAjustes(root){
       if (!/^[A-Z0-9-]{3,20}$/.test(c.code || '')) return toastErr('Cada código debe tener entre 3 y 20 letras o números, sin espacios.');
       if (seen.has(c.code)) return toastErr(`El código ${c.code} está repetido.`); seen.add(c.code);
       if (!(Number.isInteger(c.pct) && c.pct >= 1 && c.pct <= 100)) return toastErr(`El descuento de ${c.code} debe estar entre 1 y 100 %.`);
+      if (c.uses != null && !(Number.isInteger(c.uses) && c.uses >= 1 && c.uses <= 9999)) return toastErr(`Los usos máximos de ${c.code} deben ser un número entero (o déjalo vacío para que no tenga límite).`);
+      if (c.plan && !d.plans.some(p => p.id === c.plan)) c.plan = '';
     }
     if (!d.plans.some(p => p.on !== false)) return toastErr('Deja al menos un bono a la venta.');
     for (const p of d.plans){
@@ -5468,7 +5545,7 @@ function viewInfo(){
   <div class="info-plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, special = p.until || p.limit;
     return `<div class="panel info-plan ${special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : ''}<div class="desc muted">${esc(p.name)}</div>
       <div class="price num">${eur(p.price)}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}</div>
-      ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : `Quedan ${left}`) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+      ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
       <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; }).join('')}</div>
   <h2 class="section-t desc">Nuestras ${SEC.units}</h2>
   <div class="info-types">${Object.entries(TYPES).map(([n, t]) => `<div class="panel"><b>${esc(n)}</b><small class="muted">${t.dur} min · ${esc(t.room)}</small><p>${esc(t.desc)}</p></div>`).join('')}</div>

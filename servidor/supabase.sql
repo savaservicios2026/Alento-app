@@ -277,6 +277,19 @@ create or replace function class_label(k classes) returns text
 language sql immutable as $$ select k.type || ' del ' || to_char(k.date, 'DD/MM') || ' a las ' || k.time $$;
 
 -- ---------- lectura: todo lo que la app necesita en una sola llamada ----------
+-- Ventas por bono. Recepción ve las cifras reales; los demás solo saben si un bono con límite está
+-- agotado o en sus últimas 10 plazas (la cifra se fija en límite - 11 cuando quedan más), para no mostrar
+-- cuánta gente se ha apuntado.
+create or replace function plan_sold(c centers, full_counts boolean) returns jsonb
+language sql stable set search_path = public as $$
+  select coalesce(jsonb_object_agg(s.plan_id, case when full_counts then s.n
+           else greatest(0, (pl.x->>'limit')::int - least((pl.x->>'limit')::int - s.n, 11)) end), '{}'::jsonb)
+  from (select y.plan_id, count(*)::int n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s
+  left join lateral (select x from jsonb_array_elements(case when jsonb_typeof(c.cfg->'plans') = 'array' then c.cfg->'plans' else '[]'::jsonb end) x
+                     where x->>'id' = s.plan_id limit 1) pl on true
+  where full_counts or nullif(pl.x->>'limit', '') is not null
+$$;
+
 create or replace function hydrate() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare p profiles; c centers; adm boolean;
@@ -295,13 +308,13 @@ begin
     'clock', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'uid', e.profile_id, 'kind', e.kind, 'at', ms(e.at), 'manual', e.manual) order by e.at, e.id), '[]'::jsonb)
               from clock_events e where e.profile_id = p.id and e.at > now() - interval '36 hours'),
     'rewards', case when p.role = 'socio' then reward_progress(p) end,
+    'mail', case when adm then mail_info(c.id) end,
     'orders', (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'uid', o.profile_id, 'items', o.items, 'total', o.total, 'method', o.method, 'status', o.status, 'ts', ms(o.created_at)) order by o.created_at desc), '[]'::jsonb)
                from orders o where o.center_id = c.id and (adm or o.profile_id = p.id) and (o.status in ('pendiente','listo') or o.created_at > now() - interval '60 days')),
     'profile', jsonb_build_object('id', p.id, 'role', p.role, 'staff_key', p.staff_key, 'worker', case when adm then p.worker else p.worker - 'notas' end, 'email', p.email, 'credits', p.credits, 'wallet', p.wallet, 'subs', p.subs, 'ficha', lite_ficha(p.ficha)),
     'center', jsonb_build_object('id', c.id, 'name', c.name, 'week', c.week, 'test_payments', c.test_payments,
       'cfg', case when adm then c.cfg else (c.cfg - 'codes') || jsonb_build_object('has_codes', jsonb_typeof(c.cfg->'codes') = 'array' and jsonb_array_length(c.cfg->'codes') > 0) end),
-    'sold', (select coalesce(jsonb_object_agg(s.plan_id, s.n), '{}'::jsonb) from (
-      select y.plan_id, count(*) n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s),
+    'sold', plan_sold(c, adm),
     'classes', (select coalesce(jsonb_agg(t.j order by t.d, t.tm), '[]'::jsonb) from (
       select k.date d, k.time tm, jsonb_build_object(
         'id', k.id, 'date', k.date, 'time', k.time, 'type', k.type, 'instr', k.instr, 'level', k.level, 'cap', k.cap,
@@ -412,23 +425,33 @@ language sql stable set search_path = public as $$
   where x->>'id' = p_plan limit 1
 $$;
 
--- Descuento (%) de un código promocional activo, o null si no existe o ha caducado.
-create or replace function code_pct(c centers, p_code text) returns int
+-- Descuento (%) de un código promocional activo, o null si no existe, ha caducado, ya no le quedan usos
+-- o no vale para ese bono. Opcionales en cada código: plan (solo para ese bono) y uses (usos máximos, p. ej. 1 en una tarjeta regalo).
+drop function if exists code_pct(centers, text);
+create or replace function code_pct(c centers, p_code text, p_plan text default null) returns int
 language sql stable set search_path = public as $$
   select least(100, greatest(0, (x->>'pct')::int)) from jsonb_array_elements(case when jsonb_typeof(c.cfg->'codes') = 'array' then c.cfg->'codes' else '[]'::jsonb end) x
   where upper(x->>'code') = upper(trim(p_code)) and coalesce(x->>'on', 'true') <> 'false'
     and (nullif(x->>'until', '') is null or today_es() <= (x->>'until')::date)
+    and (p_plan is null or nullif(x->>'plan', '') is null or x->>'plan' = p_plan)
+    and (nullif(x->>'uses', '') is null or (select count(*) from payments y where y.center_id = c.id and y.code = upper(x->>'code')) < (x->>'uses')::int)
   limit 1
 $$;
 
-create or replace function check_code(p_code text) returns int
+-- Comprueba un código antes de comprar: devuelve el descuento y, si solo vale para un bono, cuál.
+drop function if exists check_code(text);
+create or replace function check_code(p_code text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare p profiles; c centers;
+declare p profiles; c centers; pct int; pl text;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
   select * into c from centers where id = p.center_id;
-  return code_pct(c, p_code);
+  pct := code_pct(c, p_code);
+  if pct is null then raise exception 'BAD_CODE'; end if;
+  select nullif(x->>'plan', '') into pl from jsonb_array_elements(case when jsonb_typeof(c.cfg->'codes') = 'array' then c.cfg->'codes' else '[]'::jsonb end) x
+  where upper(x->>'code') = upper(trim(p_code)) limit 1;
+  return jsonb_build_object('pct', pct, 'plan', pl);
 end $$;
 
 drop function if exists buy_plan(text, text);
@@ -439,7 +462,6 @@ begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
   select * into c from centers where id = p.center_id;
-  if not c.test_payments then raise exception 'PAYMENTS_OFF'; end if;
   pl := plan_of(c, p_plan);
   if pl is null or pl->>'on' = 'false' then raise exception 'NOT_FOUND'; end if;
   if nullif(pl->>'until', '') is not null and today_es() > (pl->>'until')::date then raise exception 'PLAN_ENDED'; end if;
@@ -450,11 +472,13 @@ begin
   n := (pl->>'classes')::int; price := (pl->>'price')::numeric; pname := pl->>'name';
   rec := coalesce((pl->>'recurring')::boolean, false);
   if nullif(trim(coalesce(p_code, '')), '') is not null then
-    pct := code_pct(c, p_code);
-    if pct is null then raise exception 'BAD_CODE'; end if;
     code := upper(trim(p_code));
+    perform pg_advisory_xact_lock(hashtext(c.id || ':code:' || code));
+    pct := code_pct(c, p_code, p_plan);
+    if pct is null then raise exception 'BAD_CODE'; end if;
     price := round(price * (100 - pct) / 100.0, 2);
   end if;
+  if not c.test_payments and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
   update profiles set credits = credits + n,
     subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(date_trunc('month', now()) + interval '1 month'), 'method', p_method) else subs end
   where id = p.id returning credits into n;
@@ -802,8 +826,7 @@ language sql stable security definer set search_path = public as $$
   select jsonb_build_object('name', c.name, 'week', c.week,
     'cfg', jsonb_strip_nulls(jsonb_build_object('sector', c.cfg->'sector', 'unit', c.cfg->'unit', 'cap', c.cfg->'cap', 'staff', c.cfg->'staff', 'plans', c.cfg->'plans',
                                                  'trial', c.cfg->'trial', 'open', c.cfg->'open', 'contact', c.cfg->'contact')),
-    'sold', (select coalesce(jsonb_object_agg(s.plan_id, s.n), '{}'::jsonb) from (
-      select y.plan_id, count(*) n from payments y where y.center_id = c.id and y.plan_id is not null group by y.plan_id) s))
+    'sold', plan_sold(c, false))
   from centers c where c.id = p_center
 $$;
 
@@ -949,11 +972,161 @@ do $$ begin
   end if;
 end $$;
 
+-- ---------- recordatorio de clases el día anterior (aviso en la app + correo) ----------
+-- Cada hora (minuto 5) se mira si en Madrid ya es la hora elegida en Ajustes (cfg.remind.hour, 18 por defecto).
+-- Si lo es, a cada reserva confirmada de mañana que aún no tenga recordatorio se le manda un aviso en la app y,
+-- si el centro tiene configurado el correo (Brevo) y la persona no lo ha desactivado en Mi ficha, un correo.
+-- Quien entra desde la lista de espera más tarde también lo recibe en la siguiente hora.
+create extension if not exists pg_net with schema extensions;
+create extension if not exists pg_cron with schema pg_catalog;
+
+alter table bookings add column if not exists reminded boolean not null default false;
+
+-- Correo de salida del centro. La clave de Brevo se guarda aquí y nunca se envía a la app.
+create table if not exists mail_settings (
+  center_id text primary key references centers(id) on delete cascade,
+  api_key text not null default '',
+  sender text not null default '',      -- remitente: un email de un dominio verificado en Brevo
+  reply_to text not null default '',    -- a dónde llegan las respuestas
+  updated_at timestamptz not null default now()
+);
+alter table mail_settings enable row level security;
+revoke all on mail_settings from anon, authenticated;
+
+-- Manda un correo con Brevo. Devuelve el id de la petición (la respuesta queda en net._http_response unas horas) o null si no hay correo configurado.
+create or replace function send_mail(p_center text, p_to text, p_name text, p_subject text, p_html text, p_text text) returns bigint
+language plpgsql security definer set search_path = public, extensions as $$
+declare m mail_settings; c centers;
+begin
+  select * into m from mail_settings where center_id = p_center;
+  if m.center_id is null or m.api_key = '' or m.sender = '' or coalesce(p_to, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then return null; end if;
+  select * into c from centers where id = p_center;
+  return net.http_post(
+    url := 'https://api.brevo.com/v3/smtp/email',
+    headers := jsonb_build_object('api-key', m.api_key, 'content-type', 'application/json', 'accept', 'application/json'),
+    body := jsonb_build_object(
+      'sender', jsonb_build_object('name', c.name, 'email', m.sender),
+      'to', jsonb_build_array(jsonb_build_object('email', p_to) || case when coalesce(p_name, '') <> '' then jsonb_build_object('name', p_name) else '{}'::jsonb end),
+      'subject', p_subject, 'htmlContent', p_html, 'textContent', p_text)
+      || case when m.reply_to <> '' then jsonb_build_object('replyTo', jsonb_build_object('email', m.reply_to)) else '{}'::jsonb end,
+    timeout_milliseconds := 15000);
+end $$;
+
+-- Texto del recordatorio: «mañana, jueves 15/01, a las 10:00» y hasta cuándo se puede cancelar sin perder la clase.
+create or replace function remind_texts(c centers, k classes, p_name text) returns jsonb
+language plpgsql stable set search_path = public as $$
+declare
+  dias text[] := array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+  unit text := coalesce(nullif(c.cfg->>'unit', ''), 'clase');
+  dl timestamp := (k.starts_at - make_interval(hours => coalesce((c.cfg->>'cancel')::int, 12))) at time zone 'Europe/Madrid';
+  cuando text := 'mañana, ' || dias[extract(dow from k.date)::int + 1] || ' ' || to_char(k.date, 'DD/MM') || ', a las ' || k.time;
+  cancela text; dir text := nullif(trim(c.cfg->'contact'->>'dir'), ''); url text := nullif(c.cfg->>'url', '');
+  hola text := case when coalesce(p_name, '') <> '' then 'Hola, ' || p_name || '. ' else 'Hola. ' end;
+  esc_dir text; html text;
+begin
+  cancela := case when dl > (now() at time zone 'Europe/Madrid')
+    then 'Si no puedes venir, cancélala en la app antes de las ' || to_char(dl, 'HH24:MI') ||
+         case when dl::date = today_es() then ' de hoy' when dl::date = today_es() + 1 then ' de mañana' else ' del ' || to_char(dl, 'DD/MM') end ||
+         ' y no perderás la ' || unit || '.'
+    else 'Si al final no puedes venir, cancélala en la app para que la plaza pase a otra persona.' end;
+  esc_dir := replace(replace(replace(coalesce(dir, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;');
+  html := '<div style="font-family:Poppins,Helvetica,Arial,sans-serif;background:#F1ECE2;padding:28px 16px;color:#2B3527">'
+    || '<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px 26px">'
+    || '<p style="margin:0 0 18px;font-size:20px;letter-spacing:.18em;color:#3E4C38;font-weight:600">' || upper(c.name) || '</p>'
+    || '<p style="margin:0 0 14px;font-size:16px">' || replace(replace(hola, '<', ''), '>', '') || 'Te esperamos ' || cuando || ' en <b>' || k.type || '</b>.</p>'
+    || case when dir is not null then '<p style="margin:0 0 14px;font-size:14px;color:#5b6656">' || esc_dir || '</p>' else '' end
+    || '<p style="margin:0 0 22px;font-size:14px;color:#5b6656">' || cancela || '</p>'
+    || case when url is not null then '<p style="margin:0 0 8px"><a href="' || url || '" style="display:inline-block;background:#3E4C38;color:#F1ECE2;text-decoration:none;padding:12px 22px;border-radius:999px;font-size:14px">Abrir la app</a></p>' else '' end
+    || '</div><p style="max-width:480px;margin:14px auto 0;font-size:11.5px;color:#7a8172;text-align:center">Recibes este correo porque tienes una reserva. Puedes dejar de recibir recordatorios en la app, en Mi ficha → Avisos.</p></div>';
+  return jsonb_build_object(
+    'notif', 'Recordatorio: te esperamos ' || cuando || ' en ' || k.type || '. ' || cancela,
+    'subject', 'Recordatorio: ' || k.type || ' ' || cuando,
+    'text', hola || 'Te esperamos ' || cuando || ' en ' || k.type || '.' || case when dir is not null then E'\n' || dir else '' end || E'\n\n' || cancela || case when url is not null then E'\n\n' || url else '' end,
+    'html', html);
+end $$;
+
+create or replace function send_reminders() returns int
+language plpgsql security definer set search_path = public as $$
+declare r record; c centers; k classes; t jsonb; n int := 0;
+begin
+  for r in
+    select b.class_id, b.profile_id, p.ficha, coalesce(nullif(p.ficha->>'email', ''), p.email) as email
+      from bookings b join classes kk on kk.id = b.class_id join centers cc on cc.id = kk.center_id join profiles p on p.id = b.profile_id
+     where b.status = 'booked' and not b.reminded
+       and kk.date = today_es() + 1 and kk.starts_at > now()
+       and coalesce((cc.cfg->'remind'->>'on')::boolean, false)
+       and extract(hour from now() at time zone 'Europe/Madrid') >= coalesce((cc.cfg->'remind'->>'hour')::int, 18)
+  loop
+    select * into k from classes where id = r.class_id;
+    select * into c from centers where id = k.center_id;
+    t := remind_texts(c, k, r.ficha->>'nombre');
+    perform notify_user(c.id, r.profile_id, t->>'notif');
+    if not coalesce((r.ficha->>'noRemind')::boolean, false) then
+      perform send_mail(c.id, r.email, trim(coalesce(r.ficha->>'nombre', '') || ' ' || coalesce(r.ficha->>'apellidos', '')), t->>'subject', t->>'html', t->>'text');
+    end if;
+    update bookings set reminded = true where class_id = r.class_id and profile_id = r.profile_id;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- Cada hora, en el minuto 5 (si ya existe, se actualiza).
+select cron.schedule('recordatorios-clases', '5 * * * *', 'select public.send_reminders()');
+
+-- Recepción: guardar el correo de salida. Clave vacía = se mantiene la que había.
+create or replace function admin_mail_save(p_key text, p_sender text, p_reply text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a profiles;
+begin
+  a := require_admin();
+  if coalesce(p_sender, '') <> '' and p_sender !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'El remitente no es un email válido.'; end if;
+  if coalesce(p_reply, '') <> '' and p_reply !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'El email para respuestas no es válido.'; end if;
+  insert into mail_settings (center_id, api_key, sender, reply_to) values (a.center_id, trim(coalesce(p_key, '')), trim(coalesce(p_sender, '')), trim(coalesce(p_reply, '')))
+  on conflict (center_id) do update set api_key = case when trim(coalesce(p_key, '')) = '' then mail_settings.api_key else trim(p_key) end,
+    sender = excluded.sender, reply_to = excluded.reply_to, updated_at = now();
+  return mail_info(a.center_id);
+end $$;
+
+-- Lo que la app puede saber del correo: remitente, respuestas y si hay clave (solo sus 4 últimos caracteres).
+create or replace function mail_info(p_center text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce((select jsonb_build_object('sender', m.sender, 'reply_to', m.reply_to, 'key', case when m.api_key <> '' then '…' || right(m.api_key, 4) end)
+                   from mail_settings m where m.center_id = p_center), '{}'::jsonb)
+$$;
+
+-- Recepción: correo de prueba a su propio email, con un recordatorio de ejemplo. Devuelve el id para consultar cómo fue.
+create or replace function admin_mail_test() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare a profiles; c centers; k classes; t jsonb; rid bigint;
+begin
+  a := require_admin();
+  select * into c from centers where id = a.center_id;
+  select * into k from classes where center_id = c.id and starts_at > now() order by starts_at limit 1;
+  if k.id is null then k.type := 'Reformer'; k.time := '10:00'; k.date := today_es() + 1; k.starts_at := (k.date + time '10:00') at time zone 'Europe/Madrid'; end if;
+  k.date := today_es() + 1; k.starts_at := (k.date + k.time::time) at time zone 'Europe/Madrid';
+  t := remind_texts(c, k, a.ficha->>'nombre');
+  rid := send_mail(c.id, a.email, '', '[Prueba] ' || (t->>'subject'), t->>'html', t->>'text');
+  if rid is null then raise exception 'Falta la clave de Brevo o el remitente.'; end if;
+  return rid;
+end $$;
+
+-- Resultado de un envío de prueba: null mientras no hay respuesta.
+create or replace function admin_mail_status(p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a profiles; r record;
+begin
+  a := require_admin();
+  select status_code, left(content, 400) as content, error_msg into r from net._http_response where id = p_id;
+  if not found then return null; end if;
+  return jsonb_build_object('status', r.status_code, 'content', r.content, 'error', r.error_msg, 'to', a.email);
+end $$;
+
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
 do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
-                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text)','bump_rev()','lite_ficha(jsonb)',
-                           'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)'] loop
+                           'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','plan_sold(centers,boolean)','bump_rev()','lite_ficha(jsonb)',
+                           'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)',
+                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
@@ -961,7 +1134,8 @@ do $$ declare f text; begin
                            'clock(text,double precision,double precision,real)','clock_month(text,uuid)','admin_clock_add(uuid,text,timestamptz,text)','admin_set_staff(text,text)',
                            'save_worker(uuid,jsonb)','equipo_access(text,boolean)',
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
-                           'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)'] loop
+                           'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
+                           'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)'] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;
