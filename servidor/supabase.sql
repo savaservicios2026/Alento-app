@@ -316,24 +316,28 @@ begin
     'pay_open', (select count(*) from stripe_sessions x where x.profile_id = p.id and x.status = 'open' and x.created_at > now() - interval '2 days'),
     'orders', (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'uid', o.profile_id, 'items', o.items, 'total', o.total, 'method', o.method, 'status', o.status, 'ts', ms(o.created_at)) order by o.created_at desc), '[]'::jsonb)
                from orders o where o.center_id = c.id and (adm or o.profile_id = p.id) and (o.status in ('pendiente','listo') or o.created_at > now() - interval '60 days')),
-    'profile', jsonb_build_object('id', p.id, 'role', p.role, 'staff_key', p.staff_key, 'worker', case when adm then p.worker else p.worker - 'notas' end, 'email', p.email, 'credits', p.credits, 'wallet', p.wallet, 'subs', p.subs, 'ficha', lite_ficha(p.ficha)),
+    'profile', jsonb_build_object('id', p.id, 'role', p.role, 'staff_key', p.staff_key, 'worker', case when adm then p.worker else p.worker - 'notas' end, 'email', p.email, 'credits', p.credits,
+                                  'tcredits', p.tcredits, 'family', p.family, 'wallet', p.wallet, 'subs', p.subs, 'ficha', lite_ficha(p.ficha)),
     'center', jsonb_build_object('id', c.id, 'name', c.name, 'week', c.week, 'test_payments', c.test_payments,
       'cfg', case when adm then c.cfg else (c.cfg - 'codes') || jsonb_build_object('has_codes', jsonb_typeof(c.cfg->'codes') = 'array' and jsonb_array_length(c.cfg->'codes') > 0) end),
     'sold', plan_sold(c, adm),
     'classes', (select coalesce(jsonb_agg(t.j order by t.d, t.tm), '[]'::jsonb) from (
       select k.date d, k.time tm, jsonb_build_object(
-        'id', k.id, 'date', k.date, 'time', k.time, 'type', k.type, 'instr', k.instr, 'level', k.level, 'cap', k.cap,
+        'id', k.id, 'date', k.date, 'time', k.time, 'type', k.type, 'instr', k.instr, 'level', k.level, 'cap', k.cap, 'extra', k.extra, 'for', k.for_profile,
+        'guests', case when adm then (select coalesce(jsonb_agg(b.profile_id), '[]'::jsonb) from bookings b where b.class_id = k.id and b.status = 'booked' and b.guests > 0) end,
+        'guest', (select b.guests > 0 from bookings b where b.class_id = k.id and b.profile_id = p.id),
         'booked', case when adm then (select coalesce(jsonb_agg(b.profile_id order by b.created_at), '[]'::jsonb) from bookings b where b.class_id = k.id and b.status = 'booked') end,
         'wait',   case when adm then (select coalesce(jsonb_agg(b.profile_id order by b.created_at), '[]'::jsonb) from bookings b where b.class_id = k.id and b.status = 'wait') end,
         'attended', case when adm then (select coalesce(jsonb_agg(b.profile_id), '[]'::jsonb) from bookings b where b.class_id = k.id and b.attended) end,
-        'nb', (select count(*) from bookings b where b.class_id = k.id and b.status = 'booked'),
+        'nb', seats(k.id),
         'nw', (select count(*) from bookings b where b.class_id = k.id and b.status = 'wait'),
         'mine', (select b.status from bookings b where b.class_id = k.id and b.profile_id = p.id),
         'fixed', (select b.src = 'fixed' from bookings b where b.class_id = k.id and b.profile_id = p.id),
         'pos', (select count(*) from bookings b where b.class_id = k.id and b.status = 'wait'
                  and b.created_at <= (select m.created_at from bookings m where m.class_id = k.id and m.profile_id = p.id and m.status = 'wait'))
-      ) j from classes k where k.center_id = c.id and k.date between today_es() - 1 and start_day(c) + 28) t),
-    'clients', (select coalesce(jsonb_object_agg(x.id, lite_ficha(x.ficha) || jsonb_build_object('_credits', x.credits, '_cuenta', x.auth_id is not null, '_subs', x.subs)), '{}'::jsonb)
+      ) j from classes k where k.center_id = c.id and k.date between today_es() - 1 and start_day(c) + 28
+             and (k.for_profile is null or adm or k.for_profile = p.id)) t),
+    'clients', (select coalesce(jsonb_object_agg(x.id, lite_ficha(x.ficha) || jsonb_build_object('_credits', x.credits, '_tcredits', x.tcredits, '_family', x.family, '_cuenta', x.auth_id is not null, '_subs', x.subs)), '{}'::jsonb)
                 from profiles x where x.center_id = c.id and x.role = 'socio' and (adm or x.id = p.id)),
     'messages', (select coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'thread', m.thread, 'from_center', m.from_center, 'text', m.text, 'kind', m.kind, 'cat', m.cat, 'read', m.read, 'ts', ms(m.created_at)) order by m.created_at), '[]'::jsonb)
                  from messages m where m.center_id = c.id and (adm or m.thread = p.id) and m.created_at > now() - interval '120 days'),
@@ -355,7 +359,7 @@ begin
   select * into k from classes where id = p_class;
   select coalesce(cfg->>'unit', 'clase') into unit from centers where id = k.center_id;
   loop
-    select count(*) into nb from bookings where class_id = k.id and status = 'booked';
+    nb := seats(k.id);
     exit when nb >= k.cap;
     select * into w from bookings where class_id = k.id and status = 'wait' order by created_at limit 1;
     exit when not found;
@@ -374,23 +378,28 @@ begin
   end loop;
 end $$;
 
-create or replace function book_class(p_class uuid) returns text
+-- p_guest: reserva para 2 (el socio y un acompañante sin cuenta) en una sesión dúo o en pareja. Ocupa 2 plazas y gasta 2 clases.
+drop function if exists book_class(uuid);
+create or replace function book_class(p_class uuid, p_guest boolean default false) returns text
 language plpgsql security definer set search_path = public as $$
-declare p profiles; k classes; nb int; nw int; waitmax int;
+declare p profiles; k classes; nb int; nw int; waitmax int; n int := case when p_guest then 2 else 1 end;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
   select * into k from classes where id = p_class and center_id = p.center_id for update;
-  if not found then raise exception 'NOT_FOUND'; end if;
+  if not found or (k.for_profile is not null and k.for_profile <> p.id) then raise exception 'NOT_FOUND'; end if;
   if k.starts_at <= now() then raise exception 'STARTED'; end if;
   if exists (select 1 from bookings where class_id = k.id and profile_id = p.id) then raise exception 'ALREADY'; end if;
+  if p_guest and k.type !~* '(d[uú]o|pareja)' then raise exception 'NO_GUEST'; end if;
   select coalesce((cfg->>'wait')::int, 2) into waitmax from centers where id = p.center_id;
   perform 1 from profiles where id = p.id for update;
-  if not has_credit(p.id) then raise exception 'NO_CREDITS'; end if;
-  select count(*) filter (where status = 'booked'), count(*) filter (where status = 'wait') into nb, nw from bookings where class_id = k.id;
-  if nb < k.cap then
-    insert into bookings (class_id, profile_id, status, src) values (k.id, p.id, 'booked', take_credit(p.id, k.id));
+  if not has_credit(p.id, k.id, n) then raise exception 'NO_CREDITS'; end if;
+  nb := seats(k.id);
+  select count(*) into nw from bookings where class_id = k.id and status = 'wait';
+  if nb + n <= k.cap then
+    insert into bookings (class_id, profile_id, status, src, guests) values (k.id, p.id, 'booked', take_credit(p.id, k.id, n), n - 1);
     return 'booked';
+  elsif p_guest then raise exception 'FULL';
   elsif nw < waitmax then
     insert into bookings (class_id, profile_id, status) values (k.id, p.id, 'wait');
     return 'wait:' || (nw + 1);
@@ -414,12 +423,11 @@ begin
     refund := k.starts_at - now() >= make_interval(hours => hours);
     if refund then
       if b.src = 'fixed' then exp := give_recovery(p, k, false);
-      elsif b.src = 'recov' then update recoveries set used_at = null, used_class = null where profile_id = p.id and used_class = k.id;
-      else update profiles set credits = credits + 1 where id = p.id; end if;
+      else perform give_back(p.id, k, b); end if;
     end if;
     perform promote(k.id);
   end if;
-  return jsonb_build_object('refund', refund and b.src <> 'fixed', 'fixed', b.src = 'fixed', 'recov', exp, 'recov_ok', refund and b.src = 'fixed' and exp is not null, 'late', b.status = 'booked' and not refund);
+  return jsonb_build_object('refund', refund and b.src <> 'fixed', 'fixed', b.src = 'fixed', 'guests', b.guests, 'recov', exp, 'recov_ok', refund and b.src = 'fixed' and exp is not null, 'late', b.status = 'booked' and not refund);
 end $$;
 
 -- ---------- pagos de prueba ----------
@@ -467,7 +475,7 @@ drop function if exists buy_plan(text, text);
 drop function if exists buy_plan(text, text, text);
 create or replace function buy_plan(p_plan text, p_method text, p_code text default null, p_slots jsonb default null) returns int
 language plpgsql security definer set search_path = public as $$
-declare p profiles; c centers; pl jsonb; n int; price numeric; pname text; rec boolean; pct int; code text; slots jsonb;
+declare p profiles; c centers; pl jsonb; n int; price numeric; pname text; rec boolean; pct int; code text; slots jsonb; ptype text;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
@@ -492,15 +500,20 @@ begin
     if pct is null then raise exception 'BAD_CODE'; end if;
     price := round(price * (100 - pct) / 100.0, 2);
   end if;
+  price := fam_price(c, p, price);
+  ptype := case when not rec then nullif(pl->>'type', '') end;
   -- Con Stripe conectado, lo que cuesta dinero se paga en Stripe (stripe_checkout); aquí solo lo gratis (tarjeta regalo).
   if (not c.test_payments or stripe_on(c.id)) and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
-  update profiles set credits = credits + n,
+  -- Bono de una actividad concreta (p. ej. «Privada dúo»): sus clases van aparte y solo valen para esa actividad.
+  update profiles set credits = credits + case when ptype is null then n else 0 end,
+    tcredits = case when ptype is null then tcredits else jsonb_set(tcredits, array[ptype], to_jsonb(coalesce((tcredits->>ptype)::int, 0) + n)) end,
     subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(now() + interval '1 month'), 'method', p_method,
-                                                  'price', (pl->>'price')::numeric, 'days', plan_days(pl), 'slots', slots, 'classes', 0) else subs end
-  where id = p.id returning credits into n;
+                                                  'price', fam_price(c, p, (pl->>'price')::numeric), 'intro', fam_price(c, p, nullif(pl->>'intro', '')::numeric),
+                                                  'days', plan_days(pl), 'slots', slots, 'classes', 0) else subs end
+  where id = p.id returning case when ptype is null then credits else (tcredits->>ptype)::int end into n;
   if rec then perform fixed_book(p.id); end if;
   insert into payments (center_id, profile_id, concept, amount, method, plan_id, code)
-  values (c.id, p.id, case when rec then pname || ' (primer mes)' else pname end || coalesce(' · código ' || code, ''), price, p_method, p_plan, code);
+  values (c.id, p.id, case when rec then pname || ' (primer mes)' else pname end || coalesce(' · código ' || code, '') || case when p.family and price > 0 then ' · descuento familiar' else '' end, price, p_method, p_plan, code);
   perform notify_user(c.id, p.id, 'Pago recibido: ' || pname || ' (' || price || ' €). ' ||
     case when rec then 'Tus clases fijas: ' || slots_text(slots) || '.' else 'Se han añadido clases a tu bono.' end);
   return n;
@@ -607,15 +620,22 @@ begin
   return pid;
 end $$;
 
-create or replace function admin_add_credits(p_uid uuid, p_n int, p_amount numeric, p_method text, p_concept text) returns int
+-- p_type: bono de una actividad concreta (p. ej. «Privada dúo»): las clases van a ese bono.
+drop function if exists admin_add_credits(uuid, int, numeric, text, text);
+create or replace function admin_add_credits(p_uid uuid, p_n int, p_amount numeric, p_method text, p_concept text, p_type text default null) returns int
 language plpgsql security definer set search_path = public as $$
 declare a profiles; n int;
 begin
   a := require_admin();
-  update profiles set credits = greatest(0, credits + p_n) where id = p_uid and center_id = a.center_id returning credits into n;
+  if nullif(p_type, '') is not null then
+    update profiles set tcredits = jsonb_set(tcredits, array[p_type], to_jsonb(greatest(0, coalesce((tcredits->>p_type)::int, 0) + p_n)))
+     where id = p_uid and center_id = a.center_id returning (tcredits->>p_type)::int into n;
+  else
+    update profiles set credits = greatest(0, credits + p_n) where id = p_uid and center_id = a.center_id returning credits into n;
+  end if;
   if n is null then raise exception 'NOT_FOUND'; end if;
   if p_amount > 0 then insert into payments (center_id, profile_id, concept, amount, method) values (a.center_id, p_uid, p_concept, p_amount, p_method); end if;
-  if p_n > 0 then perform notify_user(a.center_id, p_uid, 'Recepción ha añadido ' || p_n || ' a tu bono. Ya tienes ' || n || '.'); end if;
+  if p_n > 0 then perform notify_user(a.center_id, p_uid, 'Recepción ha añadido ' || p_n || ' a tu bono' || coalesce(' de ' || nullif(p_type, ''), '') || '. Ya tienes ' || n || '.'); end if;
   return n;
 end $$;
 
@@ -640,7 +660,7 @@ begin
   end loop;
   delete from messages where thread = p_uid;
   delete from notifs where profile_id = p_uid;
-  update profiles set auth_id = null, email = '', credits = 0, wallet = '{"cards":[],"iban":null}', subs = null where id = p_uid;
+  update profiles set auth_id = null, email = '', credits = 0, tcredits = '{}', family = false, wallet = '{"cards":[],"iban":null}', subs = null where id = p_uid;
 end $$;
 
 -- Ajustes del centro y plantilla semanal. Las clases futuras sin reservas se regeneran; a las demás se les ajusta el cupo.
@@ -656,12 +676,12 @@ begin
             where o ? 'bought' and not exists (select 1 from jsonb_array_elements(p_cfg->'codes') n where upper(n->>'code') = upper(o->>'code'))), '[]'::jsonb))
           else p_cfg end
   where id = a.center_id;
-  delete from classes k where k.center_id = a.center_id and k.starts_at > now()
+  delete from classes k where k.center_id = a.center_id and k.starts_at > now() and not k.extra
     and not exists (select 1 from bookings b where b.class_id = k.id);
   perform ensure_classes(a.center_id);
   update classes k set cap = coalesce((select (e->>4)::int from jsonb_array_elements(p_week -> (extract(dow from k.date)::int)::text) e
                                         where e->>0 = k.time and e->>1 = k.type limit 1), k.cap)
-   where k.center_id = a.center_id and k.starts_at > now();
+   where k.center_id = a.center_id and k.starts_at > now() and not k.extra;
 end $$;
 
 -- ---------- estadísticas, historial y premios ----------
@@ -1278,15 +1298,17 @@ begin
 end $$;
 
 -- Bono a la venta y su precio final (con código). Comprueba fechas, plazas y códigos como buy_plan.
-create or replace function plan_quote(c centers, p_plan text, p_code text) returns jsonb
+-- p_fam: descuento familiar (%) de quien paga; 0 si no tiene o si es un regalo.
+drop function if exists plan_quote(centers, text, text);
+create or replace function plan_quote(c centers, p_plan text, p_code text, p_fam int default 0) returns jsonb
 language plpgsql set search_path = public as $$
-declare pl jsonb; price numeric; pct int; code text;
+declare pl jsonb; price numeric; pct int; code text; intro numeric; f numeric := (100 - coalesce(p_fam, 0)) / 100.0; fam int := nullif(p_fam, 0);
 begin
   pl := plan_of(c, p_plan);
   if pl is null or pl->>'on' = 'false' then raise exception 'NOT_FOUND'; end if;
   if nullif(pl->>'until', '') is not null and today_es() > (pl->>'until')::date then raise exception 'PLAN_ENDED'; end if;
   if nullif(pl->>'limit', '') is not null and (select count(*) from payments y where y.center_id = c.id and y.plan_id = p_plan) >= (pl->>'limit')::int then raise exception 'SOLD_OUT'; end if;
-  price := (pl->>'price')::numeric;
+  price := round((pl->>'price')::numeric * f, 2);
   if nullif(trim(coalesce(p_code, '')), '') is not null then
     code := upper(trim(p_code));
     pct := code_pct(c, code, p_plan);
@@ -1295,14 +1317,15 @@ begin
   if coalesce((pl->>'recurring')::boolean, false) then
     if nullif(pl->>'intro', '') is not null then
       if pct is not null then raise exception 'BAD_CODE'; end if;
-      return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', 0, 'days', plan_days(pl), 'base', price, 'price', (pl->>'intro')::numeric,
-        'intro', (pl->>'intro')::numeric, 'intro_months', greatest(1, coalesce(nullif(pl->>'introMonths', '')::int, 3)), 'recurring', true, 'type', nullif(pl->>'type', ''));
+      intro := round((pl->>'intro')::numeric * f, 2);
+      return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', 0, 'days', plan_days(pl), 'base', price, 'price', intro,
+        'intro', intro, 'intro_months', greatest(1, coalesce(nullif(pl->>'introMonths', '')::int, 3)), 'recurring', true, 'type', nullif(pl->>'type', ''), 'fam', fam);
     end if;
     return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', 0, 'days', plan_days(pl), 'base', price,
-      'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', true, 'type', nullif(pl->>'type', ''));
+      'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', true, 'type', nullif(pl->>'type', ''), 'fam', fam);
   end if;
   return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', (pl->>'classes')::int, 'base', price,
-    'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', false);
+    'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', false, 'type', nullif(pl->>'type', ''), 'fam', fam);
 end $$;
 
 -- Crea la página de pago de Stripe y devuelve su enlace.
@@ -1337,12 +1360,12 @@ begin
     q := jsonb_build_object('items', lines, 'total', total);
     name := 'Pedido de la tienda';
   elsif p_kind in ('plan', 'gift') then
-    q := plan_quote(c, p_plan, case when p_kind = 'plan' then p_code end);
+    q := plan_quote(c, p_plan, case when p_kind = 'plan' then p_code end, case when p_kind = 'plan' and me.family then fam_pct(c) else 0 end);
     if p_kind = 'gift' and (q->>'recurring')::boolean then raise exception 'NOT_FOUND'; end if;
     kind := case when p_kind = 'gift' then 'gift' when (q->>'recurring')::boolean then 'sub' else 'plan' end;
     if kind = 'sub' and me.subs is not null and me.subs->>'stripe' is not null and not coalesce((me.subs->>'cancelled')::boolean, false) then raise exception 'ALREADY_SUB'; end if;
     if kind = 'sub' then q := q || jsonb_build_object('slots', slots_check(c, plan_of(c, p_plan), p_slots, me.id)); end if;
-    name := case when kind = 'gift' then 'Tarjeta regalo · ' else '' end || (q->>'name');
+    name := case when kind = 'gift' then 'Tarjeta regalo · ' else '' end || (q->>'name') || case when q->>'fam' is not null then ' (descuento familiar)' else '' end;
     total := (q->>'price')::numeric;
     if kind <> 'sub' and total <= 0 then raise exception 'FREE'; end if;
     f := f || jsonb_build_object('line_items[0][quantity]', '1', 'line_items[0][price_data][currency]', 'eur',
@@ -1405,10 +1428,14 @@ begin
     values (c.id, me.id, (r.data->>'name') || coalesce(' · código ' || (r.data->>'code'), ''), amount, meth, r.data->>'plan', r.data->>'code', r.id)
     on conflict do nothing returning true into inserted;
     if inserted then
-      update profiles set credits = credits + (r.data->>'classes')::int where id = me.id;
+      if nullif(r.data->>'type', '') is not null then
+        update profiles set tcredits = jsonb_set(tcredits, array[r.data->>'type'], to_jsonb(coalesce((tcredits->>(r.data->>'type'))::int, 0) + (r.data->>'classes')::int)) where id = me.id;
+      else
+        update profiles set credits = credits + (r.data->>'classes')::int where id = me.id;
+      end if;
       perform notify_user(c.id, me.id, 'Pago recibido: ' || (r.data->>'name') || ' (' || to_char(amount, 'FM999990.00') || ' €). Se han añadido ' || n_units(c.id, (r.data->>'classes')::int) || ' a tu bono.');
     end if;
-    res := jsonb_build_object('kind', 'plan', 'classes', (r.data->>'classes')::int);
+    res := jsonb_build_object('kind', 'plan', 'classes', (r.data->>'classes')::int, 'type', nullif(r.data->>'type', ''));
 
   elsif r.kind = 'sub' then
     sub := stripe_api(c.id, 'GET', 'subscriptions/' || (s->>'subscription'));
@@ -1611,7 +1638,18 @@ select cron.schedule('stripe-cuotas', '20 * * * *', 'select public.stripe_renewa
 -- a esas clases mientras la cuota esté pagada (hasta subs.next, o subs.ends si hay baja). Los meses de 5 semanas tienen 5 clases.
 -- Si cancela una clase fija con la antelación de Ajustes (cfg.cancel), gana una clase recuperable que vale hasta el final del mes
 -- siguiente; como mucho 2 por mes (cfg.recov, 2 por defecto). Para reservar otra clase se gasta antes una recuperable que el bono.
-alter table bookings add column if not exists src text not null default 'credit';   -- credit | recov | fixed
+alter table bookings add column if not exists src text not null default 'credit';   -- credit | recov | fixed | type
+
+-- ---------- sesiones privadas, dúo y descuento familiar (17/12) ----------
+-- Una reserva puede llevar un acompañante sin cuenta (guests = 1): ocupa 2 plazas y gasta 2 clases.
+alter table bookings add column if not exists guests int not null default 0;
+-- Sesiones sueltas que crea recepción (privadas a demanda). Con for_profile, solo las ve y reserva esa persona.
+alter table classes add column if not exists extra boolean not null default false;
+alter table classes add column if not exists for_profile uuid references profiles(id) on delete cascade;
+-- Clases de bonos de una actividad concreta, p. ej. {"Privada dúo": 2}. Solo valen para esa actividad.
+alter table profiles add column if not exists tcredits jsonb not null default '{}';
+-- Descuento familiar: lo marca recepción en la ficha y se aplica en bonos y cuotas (cfg.family %, 10 por defecto).
+alter table profiles add column if not exists family boolean not null default false;
 
 create table if not exists recoveries (
   id bigserial primary key,
@@ -1642,29 +1680,155 @@ language sql stable security definer set search_path = public as $$
   from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()
 $$;
 
--- Gasta una clase para reservar: primero una recuperable (la que caduca antes), si no, una del bono. Devuelve de dónde salió o null.
-create or replace function take_credit(p_profile uuid, p_class uuid) returns text
+-- Plazas ocupadas de una clase (una reserva con acompañante cuenta 2).
+create or replace function seats(p_class uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(1 + b.guests), 0)::int from bookings b where b.class_id = p_class and b.status = 'booked'
+$$;
+
+-- ¿Esta actividad tiene su propio bono (p. ej. «Privada dúo»)? Entonces solo se reserva con clases de ese bono.
+create or replace function type_only(c centers, p_type text) returns boolean
+language sql stable set search_path = public as $$
+  select exists (select 1 from jsonb_array_elements(case when jsonb_typeof(c.cfg->'plans') = 'array' then c.cfg->'plans' else '[]'::jsonb end) x
+                 where x->>'type' = p_type and not coalesce((x->>'recurring')::boolean, false))
+$$;
+
+-- Gasta p_n clases para reservar: primero las del bono de esa actividad, si lo tiene; si la actividad no tiene bono propio,
+-- una recuperable (la que caduca antes, solo para 1 plaza) o las del bono normal. Devuelve de dónde salieron (type | recov | credit) o null.
+drop function if exists take_credit(uuid, uuid);
+create or replace function take_credit(p_profile uuid, p_class uuid, p_n int default 1) returns text
 language plpgsql security definer set search_path = public as $$
-declare rid bigint; cr int;
+declare k classes; c centers; rid bigint; cr int; tc int;
 begin
-  select credits into cr from profiles where id = p_profile for update;
-  select r.id into rid from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()
-   order by r.expires, r.id limit 1 for update;
-  if rid is not null then
-    update recoveries set used_at = now(), used_class = p_class where id = rid;
-    return 'recov';
-  elsif cr >= 1 then
-    update profiles set credits = credits - 1 where id = p_profile;
+  select * into k from classes where id = p_class;
+  select * into c from centers where id = k.center_id;
+  select credits, coalesce((tcredits->>k.type)::int, 0) into cr, tc from profiles where id = p_profile for update;
+  if tc >= p_n then
+    update profiles set tcredits = jsonb_set(tcredits, array[k.type], to_jsonb(tc - p_n)) where id = p_profile;
+    return 'type';
+  end if;
+  if type_only(c, k.type) then return null; end if;
+  if p_n = 1 then
+    select r.id into rid from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()
+     order by r.expires, r.id limit 1 for update;
+    if rid is not null then
+      update recoveries set used_at = now(), used_class = p_class where id = rid;
+      return 'recov';
+    end if;
+  end if;
+  if cr >= p_n then
+    update profiles set credits = credits - p_n where id = p_profile;
     return 'credit';
   end if;
   return null;
 end $$;
 
-create or replace function has_credit(p_profile uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select (select credits from profiles where id = p_profile) >= 1
-      or exists (select 1 from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es())
+drop function if exists has_credit(uuid);
+create or replace function has_credit(p_profile uuid, p_class uuid, p_n int default 1) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare k classes; c centers; p profiles;
+begin
+  select * into k from classes where id = p_class;
+  select * into c from centers where id = k.center_id;
+  select * into p from profiles where id = p_profile;
+  if coalesce((p.tcredits->>k.type)::int, 0) >= p_n then return true; end if;
+  if type_only(c, k.type) then return false; end if;
+  return p.credits >= p_n or (p_n = 1 and exists (select 1 from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()));
+end $$;
+
+-- Devuelve lo gastado en una reserva cancelada a tiempo (las clases fijas van aparte: dan una recuperable).
+create or replace function give_back(p_profile uuid, k classes, b bookings) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if b.src = 'type' then
+    update profiles set tcredits = jsonb_set(tcredits, array[k.type], to_jsonb(coalesce((tcredits->>k.type)::int, 0) + 1 + b.guests)) where id = p_profile;
+  elsif b.src = 'recov' then
+    update recoveries set used_at = null, used_class = null where profile_id = p_profile and used_class = k.id;
+  elsif b.src = 'credit' then
+    update profiles set credits = credits + 1 + b.guests where id = p_profile;
+  end if;
+end $$;
+
+-- Descuento familiar (%) del centro y precio con ese descuento para quien lo tiene.
+create or replace function fam_pct(c centers) returns int
+language sql stable set search_path = public as $$
+  select least(90, greatest(0, coalesce(nullif(c.cfg->>'family', '')::int, 10)))
 $$;
+create or replace function fam_price(c centers, p profiles, v numeric) returns numeric
+language sql stable set search_path = public as $$
+  select case when v is null then null when p.family then round(v * (100 - fam_pct(c)) / 100.0, 2) else v end
+$$;
+
+-- Recepción crea una sesión suelta (privada o dúo a demanda). p_for: solo para ese socio (la ve y la reserva solo él).
+create or replace function admin_class_add(p_date date, p_time text, p_type text, p_instr text, p_cap int, p_for uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare a profiles; k classes; st timestamptz;
+begin
+  a := require_admin();
+  if coalesce(p_time, '') !~ '^\d{2}:\d{2}$' or nullif(trim(coalesce(p_type, '')), '') is null or p_cap is null or p_cap not between 1 and 60 then raise exception 'BAD_INPUT'; end if;
+  if p_for is not null and not exists (select 1 from profiles where id = p_for and center_id = a.center_id and role = 'socio') then raise exception 'NOT_FOUND'; end if;
+  st := (p_date + p_time::time) at time zone 'Europe/Madrid';
+  if st <= now() then raise exception 'STARTED'; end if;
+  insert into classes (center_id, date, time, type, instr, level, cap, starts_at, extra, for_profile)
+  values (a.center_id, p_date, p_time, trim(p_type), coalesce(p_instr, ''), case when p_for is null then 'Todos' else 'Privada' end, p_cap, st, true, p_for)
+  on conflict (center_id, date, time, type) do nothing returning * into k;
+  if k.id is null then raise exception 'EXISTS'; end if;
+  if p_for is not null then
+    perform notify_user(a.center_id, p_for, 'Te hemos preparado una sesión: ' || class_label(k) || '. Resérvala en Horario.');
+  end if;
+  return k.id;
+end $$;
+
+-- Recepción anula una sesión suelta: devuelve las clases a quien la tenía reservada y le avisa.
+create or replace function admin_class_del(p_class uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare a profiles; k classes; b bookings;
+begin
+  a := require_admin();
+  select * into k from classes where id = p_class and center_id = a.center_id and extra for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  for b in select * from bookings where class_id = k.id loop
+    if b.status = 'booked' and k.starts_at > now() then perform give_back(b.profile_id, k, b); end if;
+    perform notify_user(k.center_id, b.profile_id, 'Se ha anulado la sesión de ' || class_label(k) || '.' ||
+      case when b.status = 'booked' and k.starts_at > now() then ' Te devolvemos ' || n_units(k.center_id, 1 + b.guests) || ' al bono.' else '' end);
+  end loop;
+  delete from classes where id = k.id;
+end $$;
+
+-- Recepción marca o quita el descuento familiar. Si tiene cuota, se cambia también el precio de los próximos meses (en Stripe, sin prorratear).
+create or replace function admin_set_family(p_uid uuid, p_on boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a profiles; p profiles; c centers; pl jsonb; base numeric; newp numeric; sub jsonb; it jsonb; pct int;
+begin
+  a := require_admin();
+  select * into p from profiles where id = p_uid and center_id = a.center_id and role = 'socio' for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  select * into c from centers where id = a.center_id;
+  pct := fam_pct(c);
+  if p.family is not distinct from p_on then return jsonb_build_object('family', p_on); end if;
+  update profiles set family = p_on where id = p.id;
+  if p.subs is not null then
+    pl := plan_of(c, p.subs->>'plan');
+    base := coalesce((pl->>'price')::numeric, (p.subs->>'price')::numeric);
+    newp := case when p_on then round(base * (100 - pct) / 100.0, 2) else base end;
+    if nullif(p.subs->>'stripe', '') is not null then
+      sub := stripe_api(c.id, 'GET', 'subscriptions/' || (p.subs->>'stripe'));
+      it := sub->'items'->'data'->0;
+      perform stripe_api(c.id, 'POST', 'subscriptions/' || (p.subs->>'stripe'), jsonb_build_object(
+        'items[0][id]', it->>'id', 'items[0][price_data][currency]', 'eur', 'items[0][price_data][product]', it->'price'->>'product',
+        'items[0][price_data][unit_amount]', round(newp * 100)::text, 'items[0][price_data][recurring][interval]', 'month', 'proration_behavior', 'none'));
+    end if;
+    -- Precio de bienvenida: en Stripe es un descuento fijo (cupón), así que se resta del precio nuevo; sin Stripe, se recalcula.
+    update profiles set subs = subs || jsonb_build_object('price', newp, 'intro',
+      case when nullif(subs->>'intro', '') is null then null
+           when nullif(subs->>'stripe', '') is not null then newp - (coalesce((subs->>'price')::numeric, base) - (subs->>'intro')::numeric)
+           else coalesce(round(nullif(pl->>'intro', '')::numeric * case when p_on then (100 - pct) / 100.0 else 1 end, 2), (subs->>'intro')::numeric) end)
+    where id = p.id;
+  end if;
+  perform notify_user(c.id, p.id, case when p_on then 'Ya tienes el descuento familiar del ' || pct || ' %: se aplica en tus bonos y en tu cuota mensual.'
+                                       else 'Se ha quitado el descuento familiar de tu cuenta.' end);
+  return jsonb_build_object('family', p_on, 'price', newp);
+end $$;
 
 -- Días por semana de una cuota (los bonos antiguos sin «days»: 2 si daban 8 clases o más).
 create or replace function plan_days(pl jsonb) returns int
@@ -1733,7 +1897,7 @@ begin
              and not exists (select 1 from bookings b where b.class_id = x.id and b.profile_id = p.id)
              and not exists (select 1 from fixed_skips f where f.class_id = x.id and f.profile_id = p.id)
            order by x.starts_at for update of x loop
-    select count(*) into nb from bookings where class_id = k.id and status = 'booked';
+    nb := seats(k.id);
     insert into fixed_skips (profile_id, class_id) values (p.id, k.id) on conflict do nothing;
     if nb < k.cap then
       insert into bookings (class_id, profile_id, status, src) values (k.id, p.id, 'booked', 'fixed');
@@ -1781,20 +1945,22 @@ do $$ declare f text; begin
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)',
                            'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)',
                            'n_units(text,int)','stripe_key(text)','stripe_on(text)','stripe_info(text,boolean)','url_enc(text)','form_enc(jsonb)','stripe_api(text,text,text,jsonb)',
-                           'stripe_period_end(jsonb)','shop_lines(centers,jsonb)','shop_place(profiles,jsonb,text,text)','plan_quote(centers,text,text)',
+                           'stripe_period_end(jsonb)','shop_lines(centers,jsonb)','shop_place(profiles,jsonb,text,text)','plan_quote(centers,text,text,int)',
                            'stripe_fulfil(text,jsonb)','stripe_check(text)','stripe_sync()','stripe_renewals()',
-                           'recov_list(uuid)','take_credit(uuid,uuid)','has_credit(uuid)','plan_days(jsonb)','slot_text(jsonb)','slots_text(jsonb)','slot_taken(text,jsonb,uuid)',
+                           'recov_list(uuid)','take_credit(uuid,uuid,int)','has_credit(uuid,uuid,int)','seats(uuid)','type_only(centers,text)','give_back(uuid,classes,bookings)',
+                           'fam_pct(centers)','fam_price(centers,profiles,numeric)','plan_days(jsonb)','slot_text(jsonb)','slots_text(jsonb)','slot_taken(text,jsonb,uuid)',
                            'slots_check(centers,jsonb,jsonb,uuid)','give_recovery(profiles,classes,boolean)','fixed_book(uuid)','fixed_unbook(uuid,timestamptz)','fixed_book_all()'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
-  foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text,jsonb)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
-                           'admin_create_client(jsonb)','admin_add_credits(uuid,int,numeric,text,text)','admin_baja(uuid)','save_config(text,jsonb,jsonb)',
+  foreach f in array array['hydrate()','book_class(uuid,boolean)','cancel_booking(uuid)','buy_plan(text,text,text,jsonb)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
+                           'admin_create_client(jsonb)','admin_add_credits(uuid,int,numeric,text,text,text)','admin_baja(uuid)','save_config(text,jsonb,jsonb)',
                            'clock(text,double precision,double precision,real)','clock_month(text,uuid)','admin_clock_add(uuid,text,timestamptz,text)','admin_set_staff(text,text)',
                            'save_worker(uuid,jsonb)','equipo_access(text,boolean)',
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
                            'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
                            'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)',
-                           'stripe_checkout(text,text,text,jsonb,text,jsonb)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()'] loop
+                           'stripe_checkout(text,text,text,jsonb,text,jsonb)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()',
+                           'admin_class_add(date,text,text,text,int,uuid)','admin_class_del(uuid)','admin_set_family(uuid,boolean)'] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

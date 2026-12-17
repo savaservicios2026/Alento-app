@@ -27,7 +27,7 @@
   --bg:#F1ECE2; --surface:#FAF7F1; --surface-2:#E6DCC9; --ink:#3E4C38; --ink-2:#66705E; --line:#DDD3C0;
   --brand:#3E4C38; --on-brand:#F1ECE2; --accent:#B5714F; --accent-soft:#F0DDD1;
   --ok:#557A4C; --ok-soft:#DFE7D6; --warn:#A06A1E; --warn-soft:#F2E3C7; --full:#9C4A36; --full-soft:#F2D9D0;
-  --t-ref:#D8C8AC; --t-mat:#C9D3BC; --t-bar:#EBCDBB; --t-pre:#E6DCC9; --t-str:#D5DCCB; --t-kid:#F0DFB2; --t-teen:#CFD8DF;
+  --t-ref:#D8C8AC; --t-mat:#C9D3BC; --t-bar:#EBCDBB; --t-pre:#E6DCC9; --t-str:#D5DCCB; --t-kid:#F0DFB2; --t-teen:#CFD8DF; --t-pri:#E4D3C6; --t-duo:#D9CFE0;
   --shadow:0 1px 2px rgba(62,76,56,.06),0 6px 20px rgba(62,76,56,.06);
   --font:"Poppins",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --r:14px;
@@ -104,7 +104,7 @@ main{padding-block:24px 64px}
 .cls .time b{display:block;font-size:20px;font-weight:500;line-height:1.1}
 .cls .time small{color:var(--ink-2);font-size:12px}
 .type{display:inline-block;padding:3px 9px;border-radius:6px;color:var(--ink)}
-.t-ref{background:var(--t-ref)}.t-mat{background:var(--t-mat)}.t-bar{background:var(--t-bar)}.t-pre{background:var(--t-pre)}.t-str{background:var(--t-str)}.t-kid{background:var(--t-kid)}.t-teen{background:var(--t-teen)}
+.t-ref{background:var(--t-ref)}.t-mat{background:var(--t-mat)}.t-bar{background:var(--t-bar)}.t-pre{background:var(--t-pre)}.t-str{background:var(--t-str)}.t-kid{background:var(--t-kid)}.t-teen{background:var(--t-teen)}.t-pri{background:var(--t-pri)}.t-duo{background:var(--t-duo)}
 .cls h3{font-size:16px;margin:8px 0 2px}
 .meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--ink-2)}
 .inst{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
@@ -2918,7 +2918,10 @@ const PIL_TYPES = {
   'Barre':          { cls:'t-bar', room:'Sala Suelo',    dur:50, desc:'Pilates con barra a ritmo medio.' },
   'Stretch':        { cls:'t-str', room:'Sala Suelo',    dur:50, desc:'Movilidad y estiramientos guiados.' },
   'Pilates Kids':   { cls:'t-kid', room:'Sala Suelo',    dur:50, cap:8, desc:'De 6 a 14 años. Postura, espalda, coordinación y concentración.' },
-  'Teens Reformer': { cls:'t-teen', room:'Sala Reformer', dur:50, cap:6, desc:'De 12 a 16 años. Reformer adaptado a adolescentes.' }
+  'Teens Reformer': { cls:'t-teen', room:'Sala Reformer', dur:50, cap:6, desc:'De 12 a 16 años. Reformer adaptado a adolescentes.' },
+  // Privadas a demanda: recepción crea la sesión en Horario → «Añadir sesión privada».
+  'Privada':        { cls:'t-pri', room:'Sala Reformer', dur:50, cap:1, desc:'Sesión individual con la monitora, a tu ritmo.' },
+  'Privada dúo':    { cls:'t-duo', room:'Sala Reformer', dur:50, cap:2, desc:'Sesión para 2 personas con la monitora. Puedes venir con un acompañante.' }
 };
 const PIL_STAFF = {
   laura:{ name:'Laura Méndez', ini:'LM' }, sergio:{ name:'Sergio Paz', ini:'SP' },
@@ -2937,7 +2940,7 @@ const PIL_WEEK = (() => {
 // ---------- sectores ----------
 // Cada sector define vocabulario, capacidad por defecto, tipos de actividad, equipo y horario semanal de ejemplo.
 // Un tipo puede fijar su propio cupo (cap), p. ej. pistas de pádel para 4 o entrenamiento personal para 1.
-const CLS = ['t-ref','t-mat','t-bar','t-pre','t-str','t-kid','t-teen'];
+const CLS = ['t-ref','t-mat','t-bar','t-pre','t-str','t-kid','t-teen','t-pri','t-duo'];
 function weekFrom(times, satTimes, combos){
   const w = {};
   for (let d = 1; d <= 5; d++) w[d] = times.map((t,j) => [t, ...combos[(j + d*2) % combos.length]]);
@@ -3005,7 +3008,8 @@ const plans = () => Array.isArray(S.cfg.plans) ? S.cfg.plans : DEFAULT_PLANS;
 const planOpen = p => p.on !== false && !(p.until && p.until < ymd(new Date()));
 const perksOf = p => { const base = p.perks && p.perks.length ? p.perks : (!p.recurring && p.classes > 1 ? [`${(p.price / p.classes).toLocaleString('es-ES', { maximumFractionDigits:2 })} € por clase`] : []);
   // Cuotas: días fijos a la semana, se cobran de fecha a fecha y la baja se pide en la app con 10 días de antelación.
-  return p.recurring ? [...(p.intro ? [`${eur(p.intro)}/mes los ${p.introMonths || 3} primeros meses, después ${eur(p.price)}`] : []),
+  if (!p.recurring && p.type) return [...base, `Solo para ${p.type}`];
+  return p.recurring ? [...(p.intro ? [`${eur(famPrice(p.intro))}/mes los ${p.introMonths || 3} primeros meses, después ${eur(famPrice(p.price))}`] : []),
     ...base.filter(x => !/renueva|cancela|baja|por clase|clases al mes|recuperable/i.test(x)), 'Siempre el mismo día y a la misma hora',
     `Hasta ${RECOV_MAX} clases recuperables al mes siguiente`, 'Se renueva cada mes el mismo día', `Baja avisando con ${BAJA_DIAS} días de antelación`] : base; };
 // Cuotas: días por semana (las antiguas sin «days»: 2 si daban 8 clases o más) y precio de hoy (el de bienvenida si lo hay).
@@ -3074,7 +3078,7 @@ function seed(cfg = defaultCfg()){
   const now = Date.now();
   return {
     seeded: ymd(today), user:'u1', cfg,
-    credits:{ u1:5, u2:3, u3:0 },
+    credits:{ u1:5, u2:3, u3:0 }, tcredits:{}, family:{},
     clients: JSON.parse(JSON.stringify(DEMO_CLIENTS)),
     classes,
     accessLog:[],
@@ -3121,6 +3125,7 @@ const ERRS = {
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.',
   BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.',
   ALREADY_SUB:'Ya tienes una cuota activa.', STRIPE_OFF:'Los pagos con tarjeta no están conectados. Paga en recepción.', FREE:'Este bono te sale gratis: pulsa «Comprar» otra vez.',
+  NO_GUEST:'En esta clase no se puede venir con acompañante.', EXISTS:'Ya hay una sesión de esa actividad a esa hora.', BAD_INPUT:'Revisa la hora, la actividad y las plazas.',
   BAD_KEY:'Esa no es una clave secreta de Stripe. Empieza por sk_test_ (prueba) o sk_live_ (cobros reales).'
 };
 const errText = e => { const m = (e && e.message) || ''; if (/^Stripe: /.test(m)) return 'Stripe no lo ha aceptado: ' + m.slice(8); const k = Object.keys(ERRS).find(x => m.includes(x)); return k ? ERRS[k] : 'No se ha podido conectar con el servidor. Revisa la conexión e inténtalo de nuevo.'; };
@@ -3138,7 +3143,7 @@ async function rpc(fn, args){ const { data, error } = await sb.rpc(fn, args); if
 function blankState(){
   let ui = {}; try { ui = JSON.parse(localStorage.getItem(KEY + '-live')) || {}; } catch(e){}
   const cfg = defaultCfg(); applySector(cfg);
-  return { seeded:ymd(new Date()), user:GUEST, cfg, credits:{}, clients:{}, classes:[], accessLog:[], wallet:{}, subs:{}, payments:[], notifs:[], msgs:[], orders:[], expenses:[], rewardsWon:[],
+  return { seeded:ymd(new Date()), user:GUEST, cfg, credits:{}, tcredits:{}, family:{}, clients:{}, classes:[], accessLog:[], wallet:{}, subs:{}, payments:[], notifs:[], msgs:[], orders:[], expenses:[], rewardsWon:[],
     cart:ui.cart || [], tab:ui.tab || 'horario', day:ui.day || ymd(new Date()), filter:ui.filter || 'Todas' };
 }
 const BLANK_FICHA = () => ({ nombre:'', apellidos:'', dni:'', nac:'', tel:'', email:'', dir:'', emerg:{ nombre:'', tel:'', rel:'' },
@@ -3173,7 +3178,7 @@ async function loadMedia(ids){
   } catch(e){}
 }
 const cfgPayload = () => ({ sector:S.cfg.sector, cap:CAP, wait:WAIT_MAX, cancel:CANCEL_H, unit:SEC.unit,
-  staff:S.cfg.staff, plans:S.cfg.plans, codes:S.cfg.codes, trial:S.cfg.trial || 0, open:S.cfg.open || '', contact:S.cfg.contact || {}, rewards:S.cfg.rewards || [], products:S.cfg.products, remind:S.cfg.remind || { on:false, hour:18 }, url:appUrl() });
+  staff:S.cfg.staff, plans:S.cfg.plans, codes:S.cfg.codes, trial:S.cfg.trial || 0, family:famPct(), open:S.cfg.open || '', contact:S.cfg.contact || {}, rewards:S.cfg.rewards || [], products:S.cfg.products, remind:S.cfg.remind || { on:false, hour:18 }, url:appUrl() });
 const weekPayload = () => Object.fromEntries(Object.entries(WEEK).map(([d, list]) => [d, list.map(([t, type, instr, level, cap]) => [t, type, instr, level, cap || (TYPES[type] && TYPES[type].cap) || CAP])]));
 const isTyping = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.value; };
 
@@ -3186,22 +3191,25 @@ function applyHydrate(h){
   L.sold = h.sold || {};
   applySector(S.cfg);
   S.user = adm ? ADMIN : p.id;
-  S.clients = {}; S.credits = {}; S.subs = {}; S.wallet = {};
+  S.clients = {}; S.credits = {}; S.tcredits = {}; S.family = {}; S.subs = {}; S.wallet = {};
   Object.entries(h.clients || {}).forEach(([id, f]) => {
-    S.clients[id] = normFicha(f); S.credits[id] = f._credits || 0; if (f._subs) S.subs[id] = f._subs;
+    S.clients[id] = normFicha(f); S.credits[id] = f._credits || 0; S.tcredits[id] = f._tcredits || {}; S.family[id] = !!f._family; if (f._subs) S.subs[id] = f._subs;
   });
   if (!adm){
     if (!S.clients[p.id]) S.clients[p.id] = normFicha({ ...p.ficha, email:p.email });
-    S.credits[p.id] = p.credits; S.wallet[p.id] = p.wallet || { cards:[], iban:null };
+    S.credits[p.id] = p.credits; S.tcredits[p.id] = p.tcredits || {}; S.family[p.id] = !!p.family; S.wallet[p.id] = p.wallet || { cards:[], iban:null };
     if (p.subs) S.subs[p.id] = p.subs; else delete S.subs[p.id];
   }
   S.classes = (h.classes || []).map(k => {
-    const c = { id:k.id, date:k.date, time:k.time, type:RENAMED[k.type] || k.type, instr:k.instr, level:k.level, cap:k.cap, fixed:!!k.fixed };
+    const c = { id:k.id, date:k.date, time:k.time, type:RENAMED[k.type] || k.type, instr:k.instr, level:k.level, cap:k.cap, fixed:!!k.fixed, extra:!!k.extra, for:k.for || null };
     if (!TYPES[c.type]) TYPES[c.type] = { cls:'t-mat', room:'', dur:50, desc:'' };
     if (!INSTR[c.instr]) INSTR[c.instr] = { name:c.instr || 'Por confirmar', ini:(c.instr || '?').slice(0,2).toUpperCase() };
-    if (adm){ c.booked = k.booked || []; c.wait = k.wait || []; c.attended = k.attended || []; }
+    if (adm){ c.booked = k.booked || []; c.guests = k.guests || []; c.wait = k.wait || []; c.attended = k.attended || []; }
     else {
-      c.booked = fill(k.nb - (k.mine === 'booked' ? 1 : 0)).concat(k.mine === 'booked' ? [p.id] : []);
+      // nb cuenta plazas: una reserva con acompañante ocupa 2.
+      const mineN = k.mine === 'booked' ? (k.guest ? 2 : 1) : 0;
+      c.guest = !!k.guest;
+      c.booked = fill(k.nb - mineN).concat(k.mine === 'booked' ? [p.id] : [], k.guest ? fill(1) : []);
       c.wait = k.mine === 'wait' ? fill(k.pos - 1).concat([p.id], fill(k.nw - k.pos)) : fill(k.nw);
     }
     return c;
@@ -3442,7 +3450,7 @@ function subBajaModal(uid){
 function creditsModal(uid){
   const opts = plans().filter(p => !p.recurring && p.on !== false);
   modal(`<h2>Añadir ${SEC.units} a ${esc(SOCIOS[uid])}</h2><p class="muted">Para cuando el cliente paga en recepción.</p>
-    <label class="field">Bono<select id="k_plan">${opts.map(p => `<option value="${p.id}">${p.name} · ${p.classes} ${U(p.classes)} · ${eur(p.price)}</option>`).join('')}<option value="free">${cap1(SEC.units)} de cortesía, sin cobro</option></select></label>
+    <label class="field">Bono<select id="k_plan">${opts.map(p => `<option value="${p.id}">${p.name} · ${p.classes} ${U(p.classes)}${p.type ? ` de ${p.type}` : ''} · ${eur(famPrice(p.price, uid))}</option>`).join('')}<option value="free">${cap1(SEC.units)} de cortesía, sin cobro</option></select></label>
     <label class="field" id="k_nwrap" hidden>Número de ${SEC.units}<input id="k_n" type="number" min="1" max="50" value="1" inputmode="numeric"></label>
     <label class="field" id="k_mwrap">Forma de pago<select id="k_m"><option>Efectivo</option><option>Tarjeta en recepción</option><option>Bizum</option><option>Transferencia</option></select></label>
     <div class="err" id="k_err" role="alert"></div>
@@ -3451,10 +3459,12 @@ function creditsModal(uid){
     plan.onchange = () => { m.querySelector('#k_nwrap').hidden = plan.value !== 'free'; m.querySelector('#k_mwrap').hidden = plan.value === 'free'; };
     m.querySelector('#k_ok').onclick = () => {
       const p = opts.find(x => x.id === plan.value), n = p ? p.classes : parseInt(m.querySelector('#k_n').value, 10);
-      const amount = p ? p.price : 0, method = p ? m.querySelector('#k_m').value : 'Cortesía', concept = p ? `${p.name} (recepción)` : `${cap1(SEC.units)} de cortesía`;
+      const amount = p ? famPrice(p.price, uid) : 0, method = p ? m.querySelector('#k_m').value : 'Cortesía', concept = p ? `${p.name} (recepción)` : `${cap1(SEC.units)} de cortesía`;
       if (!(n >= 1 && n <= 50)) return m.querySelector('#k_err').textContent = 'Indica un número entre 1 y 50.';
       closeLayer();
-      if (LIVE) return liveOp(() => rpc('admin_add_credits', { p_uid:uid, p_n:n, p_amount:amount, p_method:method, p_concept:concept }), t => `Añadidas. Ahora tiene ${t} ${U(t)}.`);
+      const ty = p && p.type ? p.type : null;
+      if (LIVE) return liveOp(() => rpc('admin_add_credits', { p_uid:uid, p_n:n, p_amount:amount, p_method:method, p_concept:concept, p_type:ty }), t => `Añadidas. Ahora tiene ${t} ${U(t)}${ty ? ` de ${ty}` : ''}.`);
+      if (ty){ S.tcredits[uid] = { ...(S.tcredits[uid] || {}), [ty]:tcOf(uid, ty) + n }; if (amount) S.payments.push({ uid, ts:Date.now(), concept, amount, method }); save(); render(); return toast(`Añadidas. Ahora tiene ${tcOf(uid, ty)} ${U(tcOf(uid, ty))} de ${ty}.`); }
       S.credits[uid] = (S.credits[uid] || 0) + n;
       if (amount) S.payments.push({ uid, ts:Date.now(), concept, amount, method });
       notify(uid, `Recepción ha añadido ${n} ${U(n)} a tu bono. Ya tienes ${S.credits[uid]}.`);
@@ -3471,7 +3481,7 @@ function load(){
       if (!s.msgs) s.msgs = seedMsgs(Date.now());
       if (!s.clients) s.clients = JSON.parse(JSON.stringify(DEMO_CLIENTS));
       if (!s.cfg) s.cfg = defaultCfg();
-      if (!s.wallet) s.wallet = {}; if (!s.subs) s.subs = {}; if (!s.accessLog) s.accessLog = [];
+      if (!s.wallet) s.wallet = {}; if (!s.subs) s.subs = {}; if (!s.accessLog) s.accessLog = []; if (!s.tcredits) s.tcredits = {}; if (!s.family) s.family = {};
       if (EDITION === 'alento' && (s.cfg.sector !== 'pilates' || s.cfg.name !== 'Alento')){ s.cfg = { ...s.cfg, sector:'pilates', name:'Alento' }; applySector(s.cfg); s.classes = genClasses(); }
       applySector(s.cfg);
       syncNames(s.clients);
@@ -3502,21 +3512,47 @@ function sendMsg(thread, from, text, extra={}){
 }
 
 // ---------- lógica de reservas ----------
+// Plazas ocupadas: una reserva con acompañante (sesiones dúo o en pareja) ocupa 2.
+const taken = c => c.booked.length + (c.guests ? c.guests.length : 0);
+const isDuo = t => /d[uú]o|pareja/i.test(t || '');
+const hasGuest = (c, uid = me()) => uid === me() && c.guest || (c.guests || []).includes(uid);
+// Bonos de una actividad concreta (p. ej. «Privada dúo»): esas clases solo se reservan con ese bono.
+const typeOnly = t => plans().some(p => !p.recurring && p.type === t);
+const tcOf = (uid, t) => ((S.tcredits || {})[uid] || {})[t] || 0;
+const typedList = uid => Object.entries((S.tcredits || {})[uid] || {}).filter(([, n]) => n > 0);
+const canPay = (c, n) => tcOf(me(), c.type) >= n || (!typeOnly(c.type) && ((S.credits[me()] || 0) >= n || (n === 1 && recovs().length > 0)));
+// Descuento familiar: lo marca recepción en la ficha (S.family) y se aplica en bonos y cuotas.
+const famPct = () => S.cfg.family != null && S.cfg.family !== '' ? +S.cfg.family : 10;
+const famOf = uid => !!(S.family || {})[uid];
+const famPrice = (v, uid = me()) => famOf(uid) && v ? Math.round(v * (100 - famPct())) / 100 : v;
 function book(c){
   if (hoursTo(c) <= 0) return;
-  if (S.credits[me()] < 1 && !recovs().length) return needCredits();
-  if (LIVE) return liveOp(() => rpc('book_class', { p_class:c.id }), r => r === 'booked' ? `Reserva confirmada: ${c.type}, ${c.time}` : `Estás en lista de espera (${r.split(':')[1]}.º). Te avisamos si queda plaza.`);
-  if (c.booked.length < capOf(c)){
-    c.booked.push(me()); S.credits[me()]--;
-    toast(`Reserva confirmada: ${c.type}, ${c.time}`);
-  } else if (c.wait.length < WAIT_MAX){
+  if (isDuo(c.type) && capOf(c) - taken(c) >= 2) return modal(`<h2>${esc(c.type)} · ${c.time}</h2>
+    <p class="muted">${cap1(fmtDay(c.date))}. ¿Vienes con acompañante? Con acompañante se reservan las 2 plazas y se descuentan 2 ${SEC.units}${typeOnly(c.type) ? ` de tu bono de ${esc(c.type)}` : ''}.</p>
+    <div class="actions"><button class="btn ghost" id="bk1">Solo yo</button><button class="btn" id="bk2">Con acompañante</button></div>`, m => {
+      m.querySelector('#bk1').onclick = () => { closeLayer(); doBook(c, false); };
+      m.querySelector('#bk2').onclick = () => { closeLayer(); doBook(c, true); };
+    });
+  doBook(c, false);
+}
+function doBook(c, guest){
+  const n = guest ? 2 : 1;
+  if (!canPay(c, n)) return needCredits(c, n);
+  if (LIVE) return liveOp(() => rpc('book_class', { p_class:c.id, p_guest:guest }), r => r === 'booked' ? `Reserva confirmada: ${c.type}, ${c.time}${guest ? ', con acompañante' : ''}` : `Estás en lista de espera (${r.split(':')[1]}.º). Te avisamos si queda plaza.`);
+  if (taken(c) + n <= capOf(c)){
+    c.booked.push(me()); if (guest) c.guests = [...(c.guests || []), me()];
+    if (tcOf(me(), c.type) >= n){ S.tcredits[me()] = { ...(S.tcredits[me()] || {}), [c.type]:tcOf(me(), c.type) - n }; c.src = { ...(c.src || {}), [me()]:'type' }; }
+    else S.credits[me()] -= n;
+    toast(`Reserva confirmada: ${c.type}, ${c.time}${guest ? ', con acompañante' : ''}`);
+  } else if (guest) return toast(ERRS.FULL);
+  else if (c.wait.length < WAIT_MAX){
     c.wait.push(me());
     toast(`Estás en lista de espera (${c.wait.length}.º). Te avisamos si queda plaza.`);
   } else return toast('Completo y con la lista de espera llena.');
   save(); render();
 }
 function promote(c){
-  while (c.booked.length < capOf(c) && c.wait.length){
+  while (taken(c) < capOf(c) && c.wait.length){
     const uid = c.wait.shift();
     if (!SOCIOS[uid]){ c.booked.push(uid); continue; }
     if (S.credits[uid] >= 1){
@@ -3529,16 +3565,18 @@ function promote(c){
   c.wait.forEach((uid,i) => { if (SOCIOS[uid]) notify(uid, `Subes al puesto ${i+1}.º de la lista de espera de ${c.type} (${c.time}).`); });
 }
 function cancel(c){
-  if (LIVE) return liveOp(() => rpc('cancel_booking', { p_class:c.id }), r => r.fixed
+  const g = hasGuest(c);
+  if (LIVE) return liveOp(() => rpc('cancel_booking', { p_class:c.id }), r => r.guests && r.refund ? `Reserva cancelada. Te devolvemos las 2 ${SEC.units} al bono.` : r.fixed
     ? (r.recov ? `Clase fija cancelada. Puedes recuperarla hasta el ${fmtDay(r.recov, { day:'numeric', month:'long' })}: reserva otra en Horario.`
        : r.late ? `Clase fija cancelada. Fuera de plazo: no se puede recuperar.` : `Clase fija cancelada. Ya tienes las ${RECOV_MAX} clases recuperables de este mes, así que esta no se recupera.`)
     : r.refund ? `Reserva cancelada. Te devolvemos la ${SEC.unit} al bono.` : `Reserva cancelada. Fuera de plazo: la ${SEC.unit} no se devuelve.`);
-  const refund = hoursTo(c) >= CANCEL_H;
-  c.booked = c.booked.filter(u => u !== me());
-  if (refund) S.credits[me()]++;
+  const refund = hoursTo(c) >= CANCEL_H, n = g ? 2 : 1, typed = (c.src || {})[me()] === 'type';
+  c.booked = c.booked.filter(u => u !== me()); c.guests = (c.guests || []).filter(u => u !== me());
+  if (refund){ if (typed) S.tcredits[me()] = { ...(S.tcredits[me()] || {}), [c.type]:tcOf(me(), c.type) + n }; else S.credits[me()] += n; }
+  if (c.src) delete c.src[me()];
   promote(c);
   save(); render();
-  toast(refund ? `Reserva cancelada. Te devolvemos la ${SEC.unit} al bono.` : `Reserva cancelada. Fuera de plazo: la ${SEC.unit} no se devuelve.`);
+  toast(refund ? (g ? `Reserva cancelada. Te devolvemos las 2 ${SEC.units} al bono.` : `Reserva cancelada. Te devolvemos la ${SEC.unit} al bono.`) : `Reserva cancelada. Fuera de plazo: la ${SEC.unit} no se devuelve.`);
 }
 function leaveWait(c){
   if (LIVE) return liveOp(() => rpc('cancel_booking', { p_class:c.id }), () => 'Has salido de la lista de espera.');
@@ -3567,8 +3605,10 @@ function modal(html, onMount){
 const closeLayer = () => { layer.innerHTML = ''; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLayer(); });
 
-function needCredits(){
-  modal(`<h2>No te quedan ${SEC.units}</h2><p class="muted">Para reservar necesitas un bono con ${SEC.units} disponibles.</p>
+function needCredits(c, n = 1){
+  const own = c && typeOnly(c.type);
+  modal((own ? `<h2>Necesitas el bono de ${esc(c.type)}</h2><p class="muted">Las sesiones de ${esc(c.type)} se reservan con su propio bono${n > 1 ? ` y con acompañante necesitas 2 ${SEC.units}` : ''}. Te ${tcOf(me(), c.type) === 1 ? 'queda' : 'quedan'} ${tcOf(me(), c.type)}.</p>`
+    : `<h2>No te quedan ${SEC.units}</h2><p class="muted">Para reservar ${n > 1 ? `con acompañante necesitas 2 ${SEC.units}` : `necesitas un bono con ${SEC.units} disponibles`}.</p>`) + `
     <div class="actions"><button class="btn ghost" data-close>Ahora no</button><button class="btn" id="goPay">Comprar bono</button></div>`,
     m => m.querySelector('#goPay').onclick = () => { closeLayer(); setTab('pagos'); });
 }
@@ -3580,7 +3620,7 @@ function confirmCancel(c){
     <p class="muted" style="margin-top:12px">${c.fixed ? (refund
       ? `Es una de tus clases fijas. Como cancelas con más de ${CANCEL_H} horas de antelación, podrás recuperarla hasta el final del mes siguiente (como mucho ${RECOV_MAX} al mes).`
       : `Es una de tus clases fijas y quedan menos de ${CANCEL_H} horas, así que no se podrá recuperar.`) : refund
-      ? `Cancelas con más de ${CANCEL_H} horas de antelación, así que la ${SEC.unit} vuelve a tu bono.`
+      ? (hasGuest(c) ? `Es una reserva para 2. Cancelas con más de ${CANCEL_H} horas de antelación, así que las 2 ${SEC.units} vuelven a tu bono.` : `Cancelas con más de ${CANCEL_H} horas de antelación, así que la ${SEC.unit} vuelve a tu bono.`)
       : `Quedan menos de ${CANCEL_H} horas, así que la ${SEC.unit} no se devuelve al bono.`}
       ${c.wait.length ? ' Avisaremos a la primera persona de la lista de espera.' : ''}</p>
     <div class="actions"><button class="btn ghost" data-close>Mantener</button><button class="btn accent" id="doCancel">Cancelar reserva</button></div>`,
@@ -3645,18 +3685,19 @@ function renderHeader(){
 const ISO = cls => `<svg class="${cls||''}" viewBox="0 0 10 10" aria-hidden="true"><use href="#alento-iso"/></svg>`;
 
 function seatDots(c){
+  const seats = c.booked.flatMap(u => (c.guests || []).includes(u) ? [u, u === me() ? me() : '+'] : [u]);
   return `<div class="seats" aria-hidden="true">${Array.from({length:capOf(c)},(_,i) => {
-    const u = c.booked[i]; return `<span class="seat ${u === me() ? 'me' : u ? 'on' : ''}"></span>`; }).join('')}</div>`;
+    const u = seats[i]; return `<span class="seat ${u === me() ? 'me' : u ? 'on' : ''}"></span>`; }).join('')}</div>`;
 }
 function classAction(c){
   const past = hoursTo(c) <= 0, inB = c.booked.includes(me()), wi = c.wait.indexOf(me());
-  const free = capOf(c) - c.booked.length;
+  const free = capOf(c) - taken(c);
   let text, cls = '', btn;
   if (free > 0){ text = `${free} ${free === 1 ? 'plaza libre' : 'plazas libres'} de ${capOf(c)}`; if (free <= 2) cls = 'low'; }
   else { text = `Completa · espera ${c.wait.length}/${WAIT_MAX}`; cls = 'full'; }
-  if (isAdmin()) btn = past ? `<span class="status" style="background:var(--surface-2)">Finalizada</span>` : `<button class="btn ghost sm" data-act="notify" data-id="${c.id}">Avisar a los apuntados</button>`;
+  if (isAdmin()) btn = past ? `<span class="status" style="background:var(--surface-2)">Finalizada</span>` : `<button class="btn ghost sm" data-act="notify" data-id="${c.id}">Avisar a los apuntados</button>${c.extra ? `<button class="btn ghost sm" data-act="del" data-id="${c.id}">Anular sesión</button>` : ''}`;
   else if (past) btn = `<span class="status" style="background:var(--surface-2)">Finalizada</span>`;
-  else if (inB) btn = `<span class="status ok">Reservada</span><button class="btn ghost sm" data-act="cancel" data-id="${c.id}">Cancelar</button>`;
+  else if (inB) btn = `<span class="status ok">${hasGuest(c) ? 'Reservada para 2' : 'Reservada'}</span><button class="btn ghost sm" data-act="cancel" data-id="${c.id}">Cancelar</button>`;
   else if (wi > -1) btn = `<span class="status wait">En espera · ${wi+1}.º</span><button class="btn ghost sm" data-act="leave" data-id="${c.id}">Salir</button>`;
   else if (free > 0) btn = `<button class="btn" data-act="book" data-id="${c.id}">Reservar</button>`;
   else if (c.wait.length < WAIT_MAX) btn = `<button class="btn wait" data-act="book" data-id="${c.id}">Apuntarme a la espera</button>`;
@@ -3670,7 +3711,7 @@ function classCard(c){
     <div style="min-width:0">
       <span class="type desc ${T.cls}">${c.type}</span>
       <h3>${T.desc}</h3>
-      <div class="meta"><span class="inst"><span class="av">${I.ini}</span>${I.name}</span><span>${T.room}</span><span>Nivel ${c.level.toLowerCase()}</span></div>
+      <div class="meta"><span class="inst"><span class="av">${I.ini}</span>${I.name}</span><span>${T.room}</span>${c.for ? `<span class="status wait">${isAdmin() ? `Para ${esc(SOCIOS[c.for] || 'un socio')}` : 'Sesión solo para ti'}</span>` : `<span>Nivel ${c.level.toLowerCase()}</span>`}${isAdmin() && c.guests && c.guests.length ? `<span>${c.guests.length === 1 ? '1 acompañante' : c.guests.length + ' acompañantes'}</span>` : ''}</div>
     </div>
     ${classAction(c)}
   </article>`;
@@ -3678,7 +3719,7 @@ function classCard(c){
 function bindActions(root){
   root.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
     const c = S.classes.find(x => x.id === b.dataset.id);
-    ({ book:() => book(c), cancel:() => confirmCancel(c), leave:() => leaveWait(c),
+    ({ book:() => book(c), cancel:() => confirmCancel(c), leave:() => leaveWait(c), del:() => delSession(c),
        notify:() => { compose.to = 'class'; compose.cls = c.id; setTab('mensajes'); } })[b.dataset.act]();
   });
 }
@@ -3711,8 +3752,9 @@ function bindCalendar(box, pick){
 function viewHorario(){
   const days = [...new Set(S.classes.map(c => c.date))].filter(d => d >= ymd(new Date())).sort();
   if (!days.includes(S.day)) S.day = days[0];
-  const types = ['Todas', ...Object.keys(TYPES)];
-  const list = S.classes.filter(c => c.date === S.day && (S.filter === 'Todas' || c.type === S.filter));
+  // Solo las actividades que hay en el horario (las privadas salen cuando recepción crea alguna).
+  const types = ['Todas', ...Object.keys(TYPES).filter(t => S.classes.some(c => c.type === t && seeOf(c)) || Object.values(WEEK).some(l => (l || []).some(r => r[1] === t)))];
+  const list = S.classes.filter(c => c.date === S.day && seeOf(c) && (S.filter === 'Todas' || c.type === S.filter));
   const mineIn = d => S.classes.some(c => c.date === d && (c.booked.includes(me()) || c.wait.includes(me())));
   const n = S.credits[me()] || 0;
   const nextC = isAdmin() ? null : S.classes.filter(c => hoursTo(c) > 0 && c.booked.includes(me())).sort((a,b) => at(a) - at(b))[0];
@@ -3726,7 +3768,7 @@ function viewHorario(){
       <svg class="mark" viewBox="0 0 10 13.5" aria-hidden="true"><use href="#alento-iso"/></svg>
     </section>`;
   const soon = OPEN && OPEN > ymd(new Date()) ? `<div class="alert opening"><b>Abrimos el ${fmtDay(OPEN, { day:'numeric', month:'long' })}.</b> Ya puedes reservar tus primeras ${SEC.units}.</div>` : '';
-  return `${hero}${soon}<div class="view-head"><div><h1>Horario de ${SEC.units}</h1><p class="muted">${cap1(fmtDay(S.day))}</p></div><button class="btn ghost sm cal-btn" id="calBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>Calendario</button></div>
+  return `${hero}${soon}<div class="view-head"><div><h1>Horario de ${SEC.units}</h1><p class="muted">${cap1(fmtDay(S.day))}</p></div>${isAdmin() ? '<button class="btn sm" id="addSess">Añadir sesión privada</button>' : ''}<button class="btn ghost sm cal-btn" id="calBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>Calendario</button></div>
   <div class="layout">
     <section style="min-width:0">
       <div class="days" role="group" aria-label="Elegir día">${days.map(d => {
@@ -3749,11 +3791,61 @@ function viewHorario(){
     </aside>
   </div>`;
 }
+// Las sesiones para un socio concreto solo las ven esa persona y recepción.
+const seeOf = c => !c.for || isAdmin() || c.for === me();
+// Recepción crea una sesión suelta (privada o dúo a demanda), abierta o solo para un socio.
+function addSession(){
+  const types = Object.keys(TYPES), def = types.includes('Privada dúo') ? 'Privada dúo' : types[0];
+  const socios = Object.entries(SOCIOS).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  modal(`<h2>Añadir sesión privada</h2><p class="muted">Para una sesión privada o dúo que hayas acordado. Si es para alguien, solo la ve esa persona, que recibe un aviso para reservarla.</p>
+    <div class="grid2"><label class="field">Día<input id="ss_d" type="date" min="${ymd(new Date())}" value="${S.day || ymd(new Date())}"></label>
+      <label class="field">Hora<input id="ss_t" type="time" step="300" value="16:00"></label></div>
+    <div class="grid2"><label class="field">Actividad<select id="ss_k">${types.map(t => `<option ${t === def ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label class="field">Plazas<input id="ss_c" type="number" min="1" max="60" inputmode="numeric" value="${capOf({ type:def })}"></label></div>
+    <div class="grid2"><label class="field">${esc(SEC.staffLabel)}<select id="ss_i">${Object.entries(INSTR).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('')}</select></label>
+      <label class="field">Para<select id="ss_f"><option value="">Cualquier socio</option>${socios.map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div>
+    <div class="err" id="ss_err" role="alert"></div>
+    <div class="actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="ss_ok">Crear sesión</button></div>`, m => {
+    const k = m.querySelector('#ss_k'), cap = m.querySelector('#ss_c');
+    k.onchange = () => cap.value = capOf({ type:k.value });
+    m.querySelector('#ss_ok').onclick = () => {
+      const d = m.querySelector('#ss_d').value, t = m.querySelector('#ss_t').value.slice(0, 5), n = parseInt(cap.value, 10), instr = m.querySelector('#ss_i').value, f = m.querySelector('#ss_f').value || null;
+      const err = m.querySelector('#ss_err');
+      if (!d || !/^\d{2}:\d{2}$/.test(t)) return err.textContent = 'Elige el día y la hora.';
+      if (new Date(`${d}T${t}:00`) <= new Date()) return err.textContent = 'Esa hora ya ha pasado.';
+      if (!(n >= 1 && n <= 60)) return err.textContent = 'Las plazas deben estar entre 1 y 60.';
+      const label = `${k.value} el ${fmtDay(d, { weekday:'long', day:'numeric', month:'long' })} a las ${t}`;
+      closeLayer();
+      if (LIVE) return liveOp(() => rpc('admin_class_add', { p_date:d, p_time:t, p_type:k.value, p_instr:instr, p_cap:n, p_for:f }), () => `Sesión creada: ${label}.${f ? ` ${SOCIOS[f]} ya tiene el aviso.` : ''}`);
+      if (S.classes.some(c => c.date === d && c.time === t && c.type === k.value)) return toast(ERRS.EXISTS);
+      S.classes.push({ id:'x' + Date.now(), date:d, time:t, type:k.value, instr, level:f ? 'Privada' : 'Todos', cap:n, booked:[], guests:[], wait:[], extra:true, for:f });
+      S.classes.sort((a, b) => at(a) - at(b));
+      if (f) notify(f, `Te hemos preparado una sesión: ${label}. Resérvala en Horario.`);
+      S.day = d; save(); render(); toast(`Sesión creada: ${label}.`);
+    };
+  });
+}
+// Anular una sesión suelta: se devuelven las clases a quien la tenía reservada.
+function delSession(c){
+  const who = c.booked.filter(u => SOCIOS[u]);
+  modal(`<h2>¿Anular esta sesión?</h2><div class="summary"><b>${esc(c.type)}</b> · ${cap1(fmtDay(c.date))}, ${c.time}</div>
+    <p class="muted" style="margin-top:12px">${who.length ? `Se avisará a ${who.map(u => esc(SOCIOS[u])).join(', ')} y se le devolverán sus ${SEC.units} al bono.` : 'No tiene reservas.'}</p>
+    <div class="actions"><button class="btn ghost" data-close>Mantener</button><button class="btn accent" id="ds_ok">Anular sesión</button></div>`, m => m.querySelector('#ds_ok').onclick = () => {
+      closeLayer();
+      if (LIVE) return liveOp(() => rpc('admin_class_del', { p_class:c.id }), () => 'Sesión anulada.');
+      [...c.booked, ...c.wait].forEach(u => { if (!SOCIOS[u]) return;
+        const n = (c.guests || []).includes(u) ? 2 : 1, booked = c.booked.includes(u);
+        if (booked){ if ((c.src || {})[u] === 'type') S.tcredits[u] = { ...(S.tcredits[u] || {}), [c.type]:tcOf(u, c.type) + n }; else S.credits[u] = (S.credits[u] || 0) + n; }
+        notify(u, `Se ha anulado la sesión de ${c.type} del ${fmtDay(c.date, { weekday:'long', day:'numeric' })} a las ${c.time}.${booked ? ` Te devolvemos ${n === 1 ? `1 ${SEC.unit}` : `${n} ${SEC.units}`} al bono.` : ''}`); });
+      S.classes = S.classes.filter(x => x !== c); save(); render(); toast('Sesión anulada.');
+    });
+}
 function afterHorario(root){
   root.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { S.day = b.dataset.day; save(); render(); });
   root.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; save(); render(); });
   const sp = root.querySelector('#sidePay'); if (sp) sp.onclick = () => setTab('pagos');
   const sm = root.querySelector('#sideMsg'); if (sm) sm.onclick = () => setTab('mensajes');
+  const as = root.querySelector('#addSess'); if (as) as.onclick = () => addSession();
   const hq = root.querySelector('#heroQR'); if (hq) hq.onclick = () => openQR();
   const hr = root.querySelector('#heroRes'); if (hr) hr.onclick = () => setTab('reservas');
   const hp = root.querySelector('#heroPay'); if (hp) hp.onclick = () => setTab('pagos');
@@ -3971,9 +4063,10 @@ function viewPagos(){
   const subPlan = sub && (plans().find(p => p.id === sub.plan) || DEFAULT_PLANS.find(p => p.id === sub.plan) || { name:'Cuota mensual', price:0 });
   const shown = plans().filter(planOpen).sort((a, b) => !!(b.until || b.limit) - !!(a.until || a.limit)), today = ymd(new Date());
   const codesOn = isAdmin() || !LIVE ? (S.cfg.codes || []).some(c => c.on !== false && !(c.until && c.until < today)) : !!S.cfg.has_codes;
-  const price = p => p.recurring && p.intro ? p.intro : promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price;
-  const rv = recovs();
-  return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.${rv.length ? ` Y ${rv.length === 1 ? 'tienes 1 clase' : `tienes ${rv.length} clases`} para recuperar (hasta el ${fmtDay(rv[0].expires, { day:'numeric', month:'long' })}).` : ''}</p></div></div>
+  const fam = famOf(me()) && !isAdmin();
+  const price = p => famPrice(p.recurring && p.intro ? p.intro : promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price);
+  const rv = recovs(), typed = typedList(me());
+  return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.${typed.map(([t, k]) => ` Bono de ${esc(t)}: <b class="num">${k}</b> ${U(k)}.`).join('')}${rv.length ? ` Y ${rv.length === 1 ? 'tienes 1 clase' : `tienes ${rv.length} clases`} para recuperar (hasta el ${fmtDay(rv[0].expires, { day:'numeric', month:'long' })}).` : ''}${fam ? ` Tienes el descuento familiar del ${famPct()} %: ya está aplicado en los precios.` : ''}</p></div></div>
   ${sub ? `<div class="panel subcard"><div style="min-width:0"><div class="desc muted">Tu cuota mensual</div><h2>${subPlan.name} · ${eur(subNow(sub, subPlan))}/mes</h2>
     <p class="muted" style="margin:2px 0 0;font-size:13.5px">${sub.cancelled ? `Baja tramitada. Sigue activa hasta el ${fmtDate(sub.ends || sub.next)}.` : `Próximo cargo el ${fmtDate(sub.next)} · ${esc(sub.method)}`}</p>
     ${sub.slots && sub.slots.length ? `<p style="margin:6px 0 0;font-size:13.5px">Tus clases fijas: <b>${esc(slotsTxt(sub.slots))}</b></p>` : ''}
@@ -3984,7 +4077,7 @@ function viewPagos(){
     : `<input id="promoIn" placeholder="¿Tienes un código promocional?" autocapitalize="characters" aria-label="Código promocional"><button class="btn ghost sm">Aplicar</button>`}</form>` : ''}
   <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
-    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) + (p.type ? ` · ${esc(p.type)}` : '') : `${p.classes} ${U(p.classes)}`}</div>
+    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) || (fam && p.price) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) + (p.type ? ` · ${esc(p.type)}` : '') : `${p.classes} ${U(p.classes)}${p.type ? ` · ${esc(p.type)}` : ''}`}${fam && p.price ? ` · −${famPct()} % familiar` : ''}</div>
     ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button>
@@ -4011,19 +4104,22 @@ function afterPagos(root){
   });
   function buyPlan(p, slots){
     const intro = p.recurring && p.intro ? p.intro : null, pct = intro ? 0 : promoFor(p), code = pct ? PROMO.code : null;
-    const amount = intro !== null ? intro : code ? Math.round(p.price * (100 - pct)) / 100 : p.price;
-    const lines = [[p.recurring ? `${p.name} · ${daysTxt(planDays(p))}` : `${p.name} · ${p.classes} ${U(p.classes)}`, p.price]];
+    const before = intro !== null ? intro : code ? Math.round(p.price * (100 - pct)) / 100 : p.price, amount = famPrice(before);
+    const lines = [[p.recurring ? `${p.name} · ${daysTxt(planDays(p))}` : `${p.name} · ${p.classes} ${U(p.classes)}${p.type ? ` de ${p.type}` : ''}`, p.price]];
     if (slots) lines.push([`Tus clases fijas: ${slotsTxt(slots)}`, null]);
     if (intro !== null) lines.push([`Precio de bienvenida (${p.introMonths || 3} primeros meses)`, intro - p.price]);
-    if (code) lines.push([`Código ${code} (−${pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
+    if (code) lines.push([`Código ${code} (−${pct} %)${p.recurring ? ', primer mes' : ''}`, before - p.price]);
+    if (amount !== before) lines.push([`Descuento familiar (−${famPct()} %)${p.recurring ? ', todos los meses' : ''}`, Math.round((amount - before) * 100) / 100]);
     const onPaid = method => {
-        if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code, p_slots:slots }), n => { PROMO = {}; return slots ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${n} ${U(n)} en tu bono.`; });
-        if (!p.recurring) S.credits[me()] += p.classes;
+        if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code, p_slots:slots }), n => { PROMO = {}; return slots ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${n} ${U(n)} en tu bono${p.type ? ` de ${p.type}` : ''}.`; });
+        if (!p.recurring && p.type) S.tcredits[me()] = { ...(S.tcredits[me()] || {}), [p.type]:tcOf(me(), p.type) + p.classes };
+        else if (!p.recurring) S.credits[me()] += p.classes;
         PROMO = {};
-        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id, code });
-        if (p.recurring){ const nx = new Date(); nx.setMonth(nx.getMonth() + 1); S.subs[me()] = { plan:p.id, since:Date.now(), next:nx.getTime(), method, days:planDays(p), slots, classes:0 }; }
+        S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : '') + (amount !== before ? ' · descuento familiar' : ''), amount, method, planId:p.id, code });
+        if (p.recurring){ const nx = new Date(); nx.setMonth(nx.getMonth() + 1); S.subs[me()] = { plan:p.id, since:Date.now(), next:nx.getTime(), method, days:planDays(p), slots, classes:0, price:famPrice(p.price), intro:p.intro ? famPrice(p.intro) : null }; }
         notify(me(), p.recurring ? `Pago recibido: ${p.name} (${eur(amount)}). Tus clases fijas: ${slotsTxt(slots)}.` : `Pago recibido: ${p.name} (${eur(amount)}). Se han añadido ${p.classes} ${U(p.classes)} a tu bono.`);
-        save(); render(); toast(p.recurring ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
+        const left = p.type ? tcOf(me(), p.type) : S.credits[me()];
+        save(); render(); toast(p.recurring ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${left} ${U(left)} en tu bono${p.type ? ` de ${p.type}` : ''}.`);
       };
     if (amount === 0 && code) return onPaid('Tarjeta regalo');
     checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid,
@@ -4479,8 +4575,10 @@ function fichaHTML(uid, viewer){
     </div>
     ${miss.length ? `<div class="alert"><b>Falta:</b> ${miss.map(esc).join(' · ')}${adm ? ' <button class="btn sm" id="f_ask">Pedir que lo complete</button>' : ''}</div>` : ''}
     ${adm && LIVE && !c._cuenta ? `<p class="muted" style="font-size:13px;margin:0 0 10px">Todavía no ha creado su cuenta en la app. Cuando se registre con ${c.email ? esc(c.email) : 'su email'}, verá esta ficha.</p>` : ''}
-    ${adm ? `<div class="kpis"><div><b class="num">${S.credits[uid] || 0}</b><span>${SEC.units} en el bono</span><button class="linkbtn" id="f_credits">Añadir ${SEC.units}</button></div>${S.subs[uid] ? `<div><b class="num" style="font-size:15px">${S.subs[uid].cancelled ? 'Baja: ' + fmtDate(S.subs[uid].ends || S.subs[uid].next) : 'Cobro: ' + fmtDate(S.subs[uid].next)}</b><span>cuota mensual</span><button class="linkbtn" id="f_sub">${S.subs[uid].cancelled ? 'Anular la baja' : 'Tramitar baja'}</button></div>` : ''}<div><b class="num">${booked}</b><span>reservas próximas</span></div><div><b class="num">${eur(paid)}</b><span>pagado en total</span></div></div>` : ''}
+    ${adm ? `<div class="kpis"><div><b class="num">${S.credits[uid] || 0}</b><span>${SEC.units} en el bono${typedList(uid).map(([t, k]) => ` · ${k} de ${esc(t)}`).join('')}</span><button class="linkbtn" id="f_credits">Añadir ${SEC.units}</button></div>${S.subs[uid] ? `<div><b class="num" style="font-size:15px">${S.subs[uid].cancelled ? 'Baja: ' + fmtDate(S.subs[uid].ends || S.subs[uid].next) : 'Cobro: ' + fmtDate(S.subs[uid].next)}</b><span>cuota mensual</span><button class="linkbtn" id="f_sub">${S.subs[uid].cancelled ? 'Anular la baja' : 'Tramitar baja'}</button></div>` : ''}<div><b class="num">${booked}</b><span>reservas próximas</span></div><div><b class="num">${eur(paid)}</b><span>pagado en total</span></div></div>` : ''}
     <section class="fsec"><h3>Datos personales <button class="btn ghost sm" id="f_edit" style="margin-left:auto">Editar datos</button></h3><dl class="dl">${row('DNI / NIE', c.dni)}${row('Fecha de nacimiento', c.nac && fmtDay(c.nac,{day:'numeric',month:'long',year:'numeric'}))}${row('Teléfono', c.tel)}${row('Email', c.email)}${row('Dirección', c.dir)}${c.tutor ? row('Tutor legal', c.tutor.nombre + ' · ' + c.tutor.dni) : ''}</dl></section>
+    ${adm ? `<section class="fsec"><h3>Descuento familiar</h3><label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="f_fam" ${famOf(uid) ? 'checked' : ''} style="margin-top:3px"> <span>Tiene el descuento familiar del ${famPct()} % en bonos y en la cuota mensual</span></label><p class="muted" style="font-size:12.5px;margin:6px 0 0">Márcalo a cada miembro de la familia.${S.subs[uid] ? ' Si ya tiene cuota, cambia también el precio de los próximos meses.' : ''}</p></section>`
+      : famOf(uid) ? `<section class="fsec"><h3>Descuento familiar</h3><p style="margin:0;font-size:14px">Tienes el descuento familiar del ${famPct()} % en bonos y en tu cuota mensual.</p></section>` : ''}
     <section class="fsec"><h3>Avisos</h3><label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="f_remind" ${c.noRemind ? '' : 'checked'} style="margin-top:3px"> <span>${adm ? 'Recibe' : 'Recibir'} por correo el recordatorio de ${adm ? 'sus' : 'mis'} ${SEC.units} el día anterior${S.cfg.remind && S.cfg.remind.on ? '' : ' <span class="muted">(el centro aún no lo tiene activado)</span>'}</span></label><p class="muted" style="font-size:12.5px;margin:6px 0 0">El aviso dentro de la app llega siempre.</p></section>
     <section class="fsec"><h3>Contacto de emergencia</h3><dl class="dl">${row('Nombre', c.emerg.nombre)}${row('Teléfono', c.emerg.tel)}${row('Relación', c.emerg.rel)}</dl></section>
     <section class="fsec"><h3>Salud <span class="tagreq req">Dato sensible</span></h3>
@@ -4586,6 +4684,15 @@ function bindFicha(root, uid, viewer){
       closeLayer(); save(); render(); toast('Solicitud enviada a recepción.'); });
   if (!adm) return;
   root.querySelector('#f_credits').onclick = () => creditsModal(uid);
+  const ff = root.querySelector('#f_fam'); if (ff) ff.onchange = () => {
+    const on = ff.checked, msg = on ? `Descuento familiar activado para ${SOCIOS[uid]}.` : `Descuento familiar quitado a ${SOCIOS[uid]}.`;
+    if (LIVE) return liveOp(() => rpc('admin_set_family', { p_uid:uid, p_on:on }), () => msg);
+    S.family[uid] = on;
+    const sub = S.subs[uid], pl = sub && (plans().find(p => p.id === sub.plan) || {});
+    if (sub && pl.price){ sub.price = famPrice(pl.price, uid); if (pl.intro) sub.intro = famPrice(pl.intro, uid); }
+    notify(uid, on ? `Ya tienes el descuento familiar del ${famPct()} %: se aplica en tus bonos y en tu cuota mensual.` : 'Se ha quitado el descuento familiar de tu cuenta.');
+    save(); render(); toast(msg);
+  };
   const fs = root.querySelector('#f_sub'); if (fs) fs.onclick = () => subBajaModal(uid);
   const ask = root.querySelector('#f_ask');
   if (ask) ask.onclick = () => { sendMsg(uid, 'centro', `Hola, ${c.nombre}. Te falta completar en tu ficha: ${missing(c).join(', ')}. Puedes hacerlo y firmar desde la app, en «Mi ficha».`, { kind:'aviso', cat:'Documentación' }); notify(uid, 'Tienes documentos pendientes de firmar en Mi ficha.'); save(); toast(`Aviso enviado a ${SOCIOS[uid]}.`); };
@@ -4647,7 +4754,7 @@ const LEVELS = ['Todos', 'Inicial', 'Intermedio', 'Avanzado', '6-9 años', '10-1
 const DOW = [[1,'L','lunes'],[2,'M','martes'],[3,'X','miércoles'],[4,'J','jueves'],[5,'V','viernes'],[6,'S','sábado'],[0,'D','domingo']];
 // Borrador de Ajustes: incluye horario, equipo, bonos, códigos y apertura para editarlos sin tocar S hasta guardar.
 function newDraft(){
-  const d = clone({ ...S.cfg, week:WEEK, staff:Object.values(INSTR).map(x => x.name), plans:plans(), codes:S.cfg.codes || [] });
+  const d = clone({ ...S.cfg, family:famPct(), week:WEEK, staff:Object.values(INSTR).map(x => x.name), plans:plans(), codes:S.cfg.codes || [] });
   d.trial = d.trial || 0; d.open = d.open || ''; d.contact = { dir:'', tel:'', wa:'', insta:'', ...(d.contact || {}) };
   d.rewards = clone(S.cfg.rewards || []); d.products = clone(shopProducts()); d.remind = { on:false, hour:18, ...(S.cfg.remind || {}) };
   Object.values(d.week).forEach(list => list.forEach(r => { if (!r[4]) r[4] = (TYPES[r[1]] && TYPES[r[1]].cap) || CAP; }));
@@ -4758,7 +4865,9 @@ function viewAjustes(){
       ${num(`Personas por ${sec.unit} (por defecto)`, 'cap', d.cap, 1, 60)}
       ${num('Plazas en lista de espera', 'wait', d.wait, 0, 20)}
       ${num(`Horas mínimas para cancelar sin perder la ${sec.unit}`, 'cancel', d.cancel, 0, 72)}
+      ${num('Descuento familiar (%)', 'family', d.family, 0, 90)}
     </div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">El descuento familiar se activa en la ficha de cada socio y se aplica en sus bonos y en todos los meses de su cuota.</p>
 
     <section class="aj-sec"><h2>Apertura y promociones</h2>
       <p class="muted">Si pones una fecha de apertura, el horario empieza ese día y los clientes pueden reservar y comprar antes (preventa).</p>
@@ -4838,6 +4947,7 @@ function viewAjustes(){
         ${pl.recurring ? `<label class="field">Días por semana<select data-p="plans.${i}.days" data-int>${[1,2,3].map(n => `<option value="${n}" ${n === planDays(pl) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
           : num(cap1(SEC.units), `plans.${i}.classes`, pl.classes, 1, 200, 'step="1"')}
         ${num(pl.recurring ? 'Precio al mes (€)' : 'Precio (€)', `plans.${i}.price`, pl.price, 0, 5000, 'step="0.01"')}
+        ${pl.recurring ? '' : sel('Solo para', `plans.${i}.type`, pl.type || '', [['', 'Cualquier clase'], ...Object.keys(TYPES).map(t => [t, t])])}
         ${pl.recurring ? `${sel('Actividad', `plans.${i}.type`, pl.type || '', [['', 'Cualquiera'], ...Object.keys(TYPES).map(t => [t, t])])}
         ${num('Precio de bienvenida (€/mes)', `plans.${i}.intro`, pl.intro, 0, 5000, 'step="0.01" placeholder="Sin precio especial"')}
         ${num('Meses con ese precio', `plans.${i}.introMonths`, pl.introMonths, 1, 24, 'step="1" placeholder="3"')}` : ''}
@@ -4975,6 +5085,7 @@ function afterAjustes(root){
     if (!(d.cap >= 1 && d.cap <= 60)) return toastErr('El cupo debe estar entre 1 y 60 personas.');
     if (!(d.wait >= 0 && d.wait <= 20)) return toastErr('La lista de espera debe tener entre 0 y 20 plazas.');
     if (!(d.cancel >= 0 && d.cancel <= 72)) return toastErr('Las horas para cancelar deben estar entre 0 y 72.');
+    if (!(Number.isInteger(d.family) && d.family >= 0 && d.family <= 90)) return toastErr('El descuento familiar debe estar entre 0 y 90 %.');
     if (!(Number.isInteger(d.trial || 0) && (d.trial || 0) >= 0 && d.trial <= 10)) return toastErr(`Las ${SEC.units} de prueba deben estar entre 0 y 10.`);
     const seen = new Set();
     for (const c of d.codes){
@@ -5012,7 +5123,7 @@ function afterAjustes(root){
     // limpieza antes de guardar
     d.rewards = d.rewards.map(g => ({ ...g, name:g.name.trim(), gift:String(g.gift || '').trim(), credits:g.credits || 0 }));
     d.products = d.products.map(p => ({ ...p, name:p.name.trim(), price:Math.round(p.price * 100) / 100, sizes:Array.isArray(p.sizes) ? p.sizes : String(p.sizes || '').split(',').map(x => x.trim()).filter(Boolean) }));
-    d.plans = d.plans.map(p => Object.fromEntries(Object.entries({ ...p, name:p.name.trim(), ...(p.recurring ? { classes:0, days:planDays(p) } : { days:null, type:null, intro:null, introMonths:null }) }).filter(([k, v]) => v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
+    d.plans = d.plans.map(p => Object.fromEntries(Object.entries({ ...p, name:p.name.trim(), ...(p.recurring ? { classes:0, days:planDays(p) } : { days:null, intro:null, introMonths:null }) }).filter(([k, v]) => v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
     d.week = Object.fromEntries(Object.entries(d.week).filter(([, list]) => list.length).map(([n, list]) => [n, list.slice().sort((a, b) => a[0].localeCompare(b[0]))]));
     const apply = () => {
       const changedSector = d.sector !== S.cfg.sector;
@@ -5022,7 +5133,7 @@ function afterAjustes(root){
         // demo: se regenera el horario conservando las clases que ya existían (y sus reservas)
         const old = S.classes, same = (a, b) => a.date === b.date && a.time === b.time && a.type === b.type;
         const fresh = genClasses().map(n => { const o = old.find(x => same(x, n)); if (o){ o.cap = Math.max(o.booked.length, n.cap); o.instr = n.instr; o.level = n.level; return o; } return n; });
-        S.classes = old.filter(o => hoursTo(o) <= 0 && !fresh.includes(o)).concat(fresh);
+        S.classes = old.filter(o => hoursTo(o) <= 0 && !fresh.includes(o)).concat(fresh, old.filter(o => o.extra && hoursTo(o) > 0)).sort((a, b) => at(a) - at(b));
       }
       cfgDraft = null;
       if (LIVE) return liveOp(() => rpc('save_config', { p_name:S.cfg.name, p_cfg:cfgPayload(), p_week:weekPayload() }), () => 'Ajustes guardados. El horario se ha actualizado.');
