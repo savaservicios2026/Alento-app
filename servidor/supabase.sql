@@ -299,7 +299,7 @@ begin
   select * into c from centers where id = p.center_id;
   perform ensure_classes(c.id);
   adm := p.role = 'admin';
-  if p.role = 'socio' then perform award_rewards(p.id); select * into p from profiles where id = p.id; end if;
+  if p.role = 'socio' then perform award_rewards(p.id); perform fixed_book(p.id); select * into p from profiles where id = p.id; end if;
   return jsonb_build_object(
     'rev', (select coalesce((select r.rev from center_rev r where r.center_id = c.id), 0)),
     'staff', case when adm then (select coalesce(jsonb_object_agg(x.id, jsonb_build_object('email', x.email, 'key', x.staff_key, 'role', x.role, 'cuenta', x.auth_id is not null, 'worker', x.worker,
@@ -310,6 +310,9 @@ begin
     'rewards', case when p.role = 'socio' then reward_progress(p) end,
     'mail', case when adm then mail_info(c.id) end,
     'stripe', stripe_info(c.id, adm),
+    'recov', case when p.role = 'socio' then recov_list(p.id) end,
+    'slots_taken', (select coalesce(jsonb_agg(jsonb_build_object('d', y->>'d', 't', y->>'t', 'k', y->>'k')), '[]'::jsonb)
+                    from profiles x, jsonb_array_elements(coalesce(x.subs->'slots', '[]'::jsonb)) y where x.center_id = c.id and x.subs is not null and x.id <> p.id),
     'pay_open', (select count(*) from stripe_sessions x where x.profile_id = p.id and x.status = 'open' and x.created_at > now() - interval '2 days'),
     'orders', (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'uid', o.profile_id, 'items', o.items, 'total', o.total, 'method', o.method, 'status', o.status, 'ts', ms(o.created_at)) order by o.created_at desc), '[]'::jsonb)
                from orders o where o.center_id = c.id and (adm or o.profile_id = p.id) and (o.status in ('pendiente','listo') or o.created_at > now() - interval '60 days')),
@@ -326,6 +329,7 @@ begin
         'nb', (select count(*) from bookings b where b.class_id = k.id and b.status = 'booked'),
         'nw', (select count(*) from bookings b where b.class_id = k.id and b.status = 'wait'),
         'mine', (select b.status from bookings b where b.class_id = k.id and b.profile_id = p.id),
+        'fixed', (select b.src = 'fixed' from bookings b where b.class_id = k.id and b.profile_id = p.id),
         'pos', (select count(*) from bookings b where b.class_id = k.id and b.status = 'wait'
                  and b.created_at <= (select m.created_at from bookings m where m.class_id = k.id and m.profile_id = p.id and m.status = 'wait'))
       ) j from classes k where k.center_id = c.id and k.date between today_es() - 1 and start_day(c) + 28) t),
@@ -346,7 +350,7 @@ end $$;
 -- Pasa a los de la lista de espera mientras haya plaza. Sin clases en el bono, la plaza pasa al siguiente.
 create or replace function promote(p_class uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare k classes; nb int; w bookings; cr int; unit text; i int := 0;
+declare k classes; nb int; w bookings; src text; unit text; i int := 0;
 begin
   select * into k from classes where id = p_class;
   select coalesce(cfg->>'unit', 'clase') into unit from centers where id = k.center_id;
@@ -355,11 +359,10 @@ begin
     exit when nb >= k.cap;
     select * into w from bookings where class_id = k.id and status = 'wait' order by created_at limit 1;
     exit when not found;
-    select credits into cr from profiles where id = w.profile_id for update;
-    if cr >= 1 then
-      update bookings set status = 'booked' where class_id = k.id and profile_id = w.profile_id;
-      update profiles set credits = credits - 1 where id = w.profile_id;
-      perform notify_user(k.center_id, w.profile_id, 'Se ha liberado una plaza y ya la tienes: ' || class_label(k) || '. Se ha descontado 1 ' || unit || ' de tu bono.');
+    src := take_credit(w.profile_id, k.id);
+    if src is not null then
+      update bookings set status = 'booked', src = promote.src where class_id = k.id and profile_id = w.profile_id;
+      perform notify_user(k.center_id, w.profile_id, 'Se ha liberado una plaza y ya la tienes: ' || class_label(k) || case when src = 'recov' then '. Has usado una clase recuperable.' else '. Se ha descontado 1 ' || unit || ' de tu bono.' end);
     else
       delete from bookings where class_id = k.id and profile_id = w.profile_id;
       perform notify_user(k.center_id, w.profile_id, 'Se liberó una plaza en ' || class_label(k) || ', pero no te quedaban ' || unit || 's en el bono y pasó a la siguiente persona.');
@@ -382,12 +385,11 @@ begin
   if k.starts_at <= now() then raise exception 'STARTED'; end if;
   if exists (select 1 from bookings where class_id = k.id and profile_id = p.id) then raise exception 'ALREADY'; end if;
   select coalesce((cfg->>'wait')::int, 2) into waitmax from centers where id = p.center_id;
-  select credits into p.credits from profiles where id = p.id for update;
-  if p.credits < 1 then raise exception 'NO_CREDITS'; end if;
+  perform 1 from profiles where id = p.id for update;
+  if not has_credit(p.id) then raise exception 'NO_CREDITS'; end if;
   select count(*) filter (where status = 'booked'), count(*) filter (where status = 'wait') into nb, nw from bookings where class_id = k.id;
   if nb < k.cap then
-    insert into bookings (class_id, profile_id, status) values (k.id, p.id, 'booked');
-    update profiles set credits = credits - 1 where id = p.id;
+    insert into bookings (class_id, profile_id, status, src) values (k.id, p.id, 'booked', take_credit(p.id, k.id));
     return 'booked';
   elsif nw < waitmax then
     insert into bookings (class_id, profile_id, status) values (k.id, p.id, 'wait');
@@ -398,7 +400,7 @@ end $$;
 
 create or replace function cancel_booking(p_class uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare p profiles; k classes; b bookings; hours int; refund boolean := false;
+declare p profiles; k classes; b bookings; hours int; refund boolean := false; exp date;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
@@ -408,12 +410,16 @@ begin
   if not found then return jsonb_build_object('refund', false); end if;
   delete from bookings where class_id = k.id and profile_id = p.id;
   if b.status = 'booked' then
-    select coalesce((cfg->>'cancel')::int, 12) into hours from centers where id = p.center_id;
+    select coalesce((cfg->>'cancel')::int, 20) into hours from centers where id = p.center_id;
     refund := k.starts_at - now() >= make_interval(hours => hours);
-    if refund then update profiles set credits = credits + 1 where id = p.id; end if;
+    if refund then
+      if b.src = 'fixed' then exp := give_recovery(p, k, false);
+      elsif b.src = 'recov' then update recoveries set used_at = null, used_class = null where profile_id = p.id and used_class = k.id;
+      else update profiles set credits = credits + 1 where id = p.id; end if;
+    end if;
     perform promote(k.id);
   end if;
-  return jsonb_build_object('refund', refund);
+  return jsonb_build_object('refund', refund and b.src <> 'fixed', 'fixed', b.src = 'fixed', 'recov', exp, 'recov_ok', refund and b.src = 'fixed' and exp is not null, 'late', b.status = 'booked' and not refund);
 end $$;
 
 -- ---------- pagos de prueba ----------
@@ -421,9 +427,10 @@ end $$;
 create or replace function plan_of(c centers, p_plan text) returns jsonb
 language sql stable set search_path = public as $$
   select x from jsonb_array_elements(case when jsonb_typeof(c.cfg->'plans') = 'array' then c.cfg->'plans' else
-    '[{"id":"p1","name":"Clase suelta","classes":1,"price":16},{"id":"p4","name":"Bono 4","classes":4,"price":54},
-      {"id":"p8","name":"Bono 8","classes":8,"price":98},{"id":"p12","name":"Bono 12","classes":12,"price":132},
-      {"id":"m8","name":"Cuota mensual","classes":8,"price":89,"recurring":true}]'::jsonb end) x
+    '[{"id":"p1","name":"Clase suelta","classes":1,"price":15},{"id":"p4","name":"Bono 4","classes":4,"price":55},
+      {"id":"p10","name":"Bono 10","classes":10,"price":120},{"id":"p20","name":"Bono 20","classes":20,"price":210},
+      {"id":"m1","name":"Reformer 1 día","classes":0,"days":1,"price":45,"recurring":true},
+      {"id":"m2","name":"Reformer 2 días","classes":0,"days":2,"price":80,"recurring":true}]'::jsonb end) x
   where x->>'id' = p_plan limit 1
 $$;
 
@@ -457,9 +464,10 @@ begin
 end $$;
 
 drop function if exists buy_plan(text, text);
-create or replace function buy_plan(p_plan text, p_method text, p_code text default null) returns int
+drop function if exists buy_plan(text, text, text);
+create or replace function buy_plan(p_plan text, p_method text, p_code text default null, p_slots jsonb default null) returns int
 language plpgsql security definer set search_path = public as $$
-declare p profiles; c centers; pl jsonb; n int; price numeric; pname text; rec boolean; pct int; code text;
+declare p profiles; c centers; pl jsonb; n int; price numeric; pname text; rec boolean; pct int; code text; slots jsonb;
 begin
   p := me_profile();
   if p.id is null then raise exception 'NO_SESSION'; end if;
@@ -473,6 +481,10 @@ begin
   end if;
   n := (pl->>'classes')::int; price := (pl->>'price')::numeric; pname := pl->>'name';
   rec := coalesce((pl->>'recurring')::boolean, false);
+  if rec then
+    n := 0; slots := slots_check(c, pl, p_slots, p.id);
+    if nullif(pl->>'intro', '') is not null then price := (pl->>'intro')::numeric; end if;
+  end if;
   if nullif(trim(coalesce(p_code, '')), '') is not null then
     code := upper(trim(p_code));
     perform pg_advisory_xact_lock(hashtext(c.id || ':code:' || code));
@@ -483,11 +495,14 @@ begin
   -- Con Stripe conectado, lo que cuesta dinero se paga en Stripe (stripe_checkout); aquí solo lo gratis (tarjeta regalo).
   if (not c.test_payments or stripe_on(c.id)) and price > 0 then raise exception 'PAYMENTS_OFF'; end if;
   update profiles set credits = credits + n,
-    subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(date_trunc('month', now()) + interval '1 month'), 'method', p_method) else subs end
+    subs = case when rec then jsonb_build_object('plan', p_plan, 'since', ms(now()), 'next', ms(now() + interval '1 month'), 'method', p_method,
+                                                  'price', (pl->>'price')::numeric, 'days', plan_days(pl), 'slots', slots, 'classes', 0) else subs end
   where id = p.id returning credits into n;
+  if rec then perform fixed_book(p.id); end if;
   insert into payments (center_id, profile_id, concept, amount, method, plan_id, code)
   values (c.id, p.id, case when rec then pname || ' (primer mes)' else pname end || coalesce(' · código ' || code, ''), price, p_method, p_plan, code);
-  perform notify_user(c.id, p.id, 'Pago recibido: ' || pname || ' (' || price || ' €). Se han añadido clases a tu bono.');
+  perform notify_user(c.id, p.id, 'Pago recibido: ' || pname || ' (' || price || ' €). ' ||
+    case when rec then 'Tus clases fijas: ' || slots_text(slots) || '.' else 'Se han añadido clases a tu bono.' end);
   return n;
 end $$;
 
@@ -1277,13 +1292,23 @@ begin
     pct := code_pct(c, code, p_plan);
     if pct is null then raise exception 'BAD_CODE'; end if;
   end if;
+  if coalesce((pl->>'recurring')::boolean, false) then
+    if nullif(pl->>'intro', '') is not null then
+      if pct is not null then raise exception 'BAD_CODE'; end if;
+      return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', 0, 'days', plan_days(pl), 'base', price, 'price', (pl->>'intro')::numeric,
+        'intro', (pl->>'intro')::numeric, 'intro_months', greatest(1, coalesce(nullif(pl->>'introMonths', '')::int, 3)), 'recurring', true, 'type', nullif(pl->>'type', ''));
+    end if;
+    return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', 0, 'days', plan_days(pl), 'base', price,
+      'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', true, 'type', nullif(pl->>'type', ''));
+  end if;
   return jsonb_build_object('plan', p_plan, 'name', pl->>'name', 'classes', (pl->>'classes')::int, 'base', price,
-    'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', coalesce((pl->>'recurring')::boolean, false));
+    'price', round(price * (100 - coalesce(pct, 0)) / 100.0, 2), 'pct', pct, 'code', code, 'recurring', false);
 end $$;
 
 -- Crea la página de pago de Stripe y devuelve su enlace.
 -- p_kind: plan (bono o cuota), gift (regalar un bono: al pagar sale un código de un solo uso), shop (pedido de la tienda).
-create or replace function stripe_checkout(p_kind text, p_plan text, p_code text, p_items jsonb, p_return text) returns jsonb
+drop function if exists stripe_checkout(text, text, text, jsonb, text);
+create or replace function stripe_checkout(p_kind text, p_plan text, p_code text, p_items jsonb, p_return text, p_slots jsonb default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare me profiles; c centers; q jsonb; f jsonb; lines jsonb; l jsonb; i int := 0; mode text := 'payment'; kind text; name text; total numeric; ret text; s jsonb; cp text;
 begin
@@ -1316,6 +1341,7 @@ begin
     if p_kind = 'gift' and (q->>'recurring')::boolean then raise exception 'NOT_FOUND'; end if;
     kind := case when p_kind = 'gift' then 'gift' when (q->>'recurring')::boolean then 'sub' else 'plan' end;
     if kind = 'sub' and me.subs is not null and me.subs->>'stripe' is not null and not coalesce((me.subs->>'cancelled')::boolean, false) then raise exception 'ALREADY_SUB'; end if;
+    if kind = 'sub' then q := q || jsonb_build_object('slots', slots_check(c, plan_of(c, p_plan), p_slots, me.id)); end if;
     name := case when kind = 'gift' then 'Tarjeta regalo · ' else '' end || (q->>'name');
     total := (q->>'price')::numeric;
     if kind <> 'sub' and total <= 0 then raise exception 'FREE'; end if;
@@ -1326,7 +1352,16 @@ begin
       mode := 'subscription';
       f := f || jsonb_build_object('line_items[0][price_data][recurring][interval]', 'month',
                                    'subscription_data[metadata][center]', c.id, 'subscription_data[metadata][profile]', me.id::text, 'subscription_data[metadata][plan]', p_plan);
-      if coalesce((q->>'pct')::int, 0) > 0 then
+      if q ? 'intro' and (q->>'base')::numeric > (q->>'intro')::numeric then
+        -- Precio de bienvenida (p. ej. socios fundadores): descuento fijo durante los primeros meses.
+        cp := 'alento-intro-' || lower(p_plan) || '-' || round(((q->>'base')::numeric - (q->>'intro')::numeric) * 100)::text || '-' || (q->>'intro_months');
+        begin perform stripe_api(c.id, 'GET', 'coupons/' || url_enc(cp));
+        exception when others then
+          perform stripe_api(c.id, 'POST', 'coupons', jsonb_build_object('id', cp, 'amount_off', round(((q->>'base')::numeric - (q->>'intro')::numeric) * 100)::text,
+            'currency', 'eur', 'duration', 'repeating', 'duration_in_months', q->>'intro_months', 'name', 'Precio de bienvenida ' || (q->>'name')));
+        end;
+        f := f || jsonb_build_object('discounts[0][coupon]', cp);
+      elsif coalesce((q->>'pct')::int, 0) > 0 then
         -- Descuento del código solo en el primer mes: cupón de Stripe de una vez (se reutiliza si ya existe).
         cp := 'alento-' || lower(q->>'code') || '-' || (q->>'pct');
         begin perform stripe_api(c.id, 'GET', 'coupons/' || url_enc(cp));
@@ -1382,11 +1417,13 @@ begin
     insert into payments (center_id, profile_id, concept, amount, method, plan_id, code, stripe_ref)
     values (c.id, me.id, (r.data->>'name') || ' (primer mes)' || coalesce(' · código ' || (r.data->>'code'), ''), amount, meth, r.data->>'plan', r.data->>'code', ref)
     on conflict do nothing returning true into inserted;
-    update profiles set credits = credits + case when inserted then (r.data->>'classes')::int else 0 end,
-      subs = jsonb_build_object('plan', r.data->>'plan', 'classes', (r.data->>'classes')::int, 'price', (r.data->>'base')::numeric, 'since', ms(now()),
+    update profiles set credits = credits + case when inserted then coalesce((r.data->>'classes')::int, 0) else 0 end,
+      subs = jsonb_build_object('plan', r.data->>'plan', 'classes', coalesce((r.data->>'classes')::int, 0), 'days', (r.data->>'days')::int, 'slots', r.data->'slots',
+                                'price', (r.data->>'base')::numeric, 'intro', r.data->'intro', 'since', ms(now()),
                                 'next', stripe_period_end(sub), 'method', 'Tarjeta', 'stripe', s->>'subscription', 'cancelled', false)
     where id = me.id;
-    if inserted then perform notify_user(c.id, me.id, 'Cuota activada: ' || (r.data->>'name') || '. Se han añadido ' || n_units(c.id, (r.data->>'classes')::int) || ' a tu bono y se renovará cada mes en la misma fecha.'); end if;
+    perform fixed_book(me.id);
+    if inserted then perform notify_user(c.id, me.id, 'Cuota activada: ' || (r.data->>'name') || '. Tus clases fijas: ' || slots_text(r.data->'slots') || '. Se renovará cada mes en la misma fecha.'); end if;
     res := jsonb_build_object('kind', 'sub', 'classes', (r.data->>'classes')::int);
 
   elsif r.kind = 'gift' then
@@ -1467,7 +1504,7 @@ begin
   for p in select * from profiles where subs ? 'stripe' and nullif(subs->>'stripe', '') is not null loop
     begin
       sub := stripe_api(p.center_id, 'GET', 'subscriptions/' || (p.subs->>'stripe'));
-      nclass := coalesce((p.subs->>'classes')::int, (plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'classes')::int, 0);
+      nclass := case when p.subs ? 'slots' then 0 else coalesce((p.subs->>'classes')::int, (plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'classes')::int, 0) end;
       pname := coalesce(plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'name', 'Cuota mensual');
       for inv in select * from jsonb_array_elements(stripe_api(p.center_id, 'GET', 'invoices?subscription=' || (p.subs->>'stripe') || '&status=paid&limit=12')->'data') loop
         inserted := false;
@@ -1476,11 +1513,13 @@ begin
         on conflict do nothing returning true into inserted;
         if inserted then
           update profiles set credits = credits + nclass where id = p.id;
-          perform notify_user(p.center_id, p.id, 'Cuota renovada: ' || pname || ' (' || to_char((inv->>'amount_paid')::numeric / 100, 'FM999990.00') || ' €). Se han añadido ' || n_units(p.center_id, nclass) || ' a tu bono.');
+          perform notify_user(p.center_id, p.id, 'Cuota renovada: ' || pname || ' (' || to_char((inv->>'amount_paid')::numeric / 100, 'FM999990.00') || ' €).' ||
+            case when nclass > 0 then ' Se han añadido ' || n_units(p.center_id, nclass) || ' a tu bono.' else ' Sigues con tus clases fijas.' end);
           n := n + 1;
         end if;
       end loop;
       if sub->>'status' in ('canceled', 'incomplete_expired', 'unpaid') then
+        perform fixed_unbook(p.id, now());
         update profiles set subs = null where id = p.id;
         perform notify_user(p.center_id, p.id, 'Tu cuota mensual ha terminado. Puedes volver a suscribirte cuando quieras desde Pagos.');
       else
@@ -1494,6 +1533,7 @@ begin
                                                                            when coalesce((sub->>'cancel_at_period_end')::boolean, false) then stripe_period_end(sub) end,
                                                               'pastdue', sub->>'status' = 'past_due')
         where id = p.id;
+        perform fixed_book(p.id);
       end if;
     exception when others then null;
     end;
@@ -1516,6 +1556,7 @@ begin
     -- Cuota sin Stripe (pago de prueba o en recepción): solo se marca.
     ends := case when p_when = 'next' then ms(to_timestamp((p.subs->>'next')::bigint / 1000.0) + interval '1 month') else (p.subs->>'next')::bigint end;
     update profiles set subs = (subs - 'askedBaja') || jsonb_build_object('cancelled', p_when <> 'resume', 'ends', case when p_when <> 'resume' then ends end) where id = p.id returning subs into sub;
+    if p_when <> 'resume' then perform fixed_unbook(p.id, to_timestamp(ends / 1000.0)); else perform fixed_book(p.id); end if;
     return sub;
   end if;
   sub := stripe_api(a.center_id, 'GET', 'subscriptions/' || (p.subs->>'stripe'));
@@ -1529,6 +1570,7 @@ begin
   sub := stripe_api(a.center_id, 'POST', 'subscriptions/' || (p.subs->>'stripe'), f);
   ends := case when p_when = 'resume' then null when p_when = 'next' then ends else stripe_period_end(sub) end;
   update profiles set subs = (subs - 'askedBaja') || jsonb_build_object('cancelled', p_when <> 'resume', 'ends', ends, 'next', stripe_period_end(sub)) where id = p.id returning subs into sub;
+  if p_when <> 'resume' then perform fixed_unbook(p.id, to_timestamp(ends / 1000.0)); else perform fixed_book(p.id); end if;
   nm := coalesce(plan_of((select c from centers c where c.id = p.center_id), p.subs->>'plan')->>'name', 'cuota mensual');
   perform notify_user(p.center_id, p.id, case when p_when = 'resume' then 'Hemos anulado la baja de tu ' || lower(nm) || ': sigue activa y se renovará como siempre.'
     else 'Hemos tramitado la baja de tu ' || lower(nm) || '. Sigue activa hasta el ' || to_char(to_timestamp(ends / 1000.0) at time zone 'Europe/Madrid', 'DD/MM/YYYY') ||
@@ -1563,6 +1605,175 @@ end $$;
 select cron.schedule('stripe-pagos', '*/2 * * * *', 'select public.stripe_sync()');
 select cron.schedule('stripe-cuotas', '20 * * * *', 'select public.stripe_renewals()');
 
+-- ---------- cuotas por días fijos y clases recuperables ----------
+-- Una cuota (bono con recurring) no da clases contadas: da 1 o 2 días por semana (plan.days) con día, hora y actividad fijos
+-- (subs.slots = [{"d":1,"t":"09:00","k":"Reformer"}, …], d = día de la semana, 0 = domingo). El socio queda apuntado solo
+-- a esas clases mientras la cuota esté pagada (hasta subs.next, o subs.ends si hay baja). Los meses de 5 semanas tienen 5 clases.
+-- Si cancela una clase fija con la antelación de Ajustes (cfg.cancel), gana una clase recuperable que vale hasta el final del mes
+-- siguiente; como mucho 2 por mes (cfg.recov, 2 por defecto). Para reservar otra clase se gasta antes una recuperable que el bono.
+alter table bookings add column if not exists src text not null default 'credit';   -- credit | recov | fixed
+
+create table if not exists recoveries (
+  id bigserial primary key,
+  center_id text not null references centers(id) on delete cascade,
+  profile_id uuid not null references profiles(id) on delete cascade,
+  earned date not null,            -- primer día del mes de la clase cancelada
+  expires date not null,           -- último día en que se puede usar
+  from_class uuid,
+  used_class uuid,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists recoveries_profile on recoveries (profile_id, expires);
+alter table recoveries enable row level security;
+revoke all on recoveries from anon, authenticated;
+
+create table if not exists fixed_skips (     -- clases fijas que el socio ha cancelado: no se le vuelven a apuntar
+  profile_id uuid not null references profiles(id) on delete cascade,
+  class_id uuid not null references classes(id) on delete cascade,
+  primary key (profile_id, class_id)
+);
+alter table fixed_skips enable row level security;
+revoke all on fixed_skips from anon, authenticated;
+
+create or replace function recov_list(p_profile uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'expires', r.expires) order by r.expires, r.id), '[]'::jsonb)
+  from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()
+$$;
+
+-- Gasta una clase para reservar: primero una recuperable (la que caduca antes), si no, una del bono. Devuelve de dónde salió o null.
+create or replace function take_credit(p_profile uuid, p_class uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare rid bigint; cr int;
+begin
+  select credits into cr from profiles where id = p_profile for update;
+  select r.id into rid from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es()
+   order by r.expires, r.id limit 1 for update;
+  if rid is not null then
+    update recoveries set used_at = now(), used_class = p_class where id = rid;
+    return 'recov';
+  elsif cr >= 1 then
+    update profiles set credits = credits - 1 where id = p_profile;
+    return 'credit';
+  end if;
+  return null;
+end $$;
+
+create or replace function has_credit(p_profile uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (select credits from profiles where id = p_profile) >= 1
+      or exists (select 1 from recoveries r where r.profile_id = p_profile and r.used_at is null and r.expires >= today_es())
+$$;
+
+-- Días por semana de una cuota (los bonos antiguos sin «days»: 2 si daban 8 clases o más).
+create or replace function plan_days(pl jsonb) returns int
+language sql immutable set search_path = public as $$
+  select greatest(1, least(5, coalesce(nullif(pl->>'days', '')::int, case when coalesce((pl->>'classes')::int, 0) >= 8 then 2 else 1 end)))
+$$;
+
+create or replace function slot_text(s jsonb) returns text
+language sql immutable set search_path = public as $$
+  select (array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'])[(s->>'d')::int + 1] || ' ' || (s->>'t') || ' (' || (s->>'k') || ')'
+$$;
+create or replace function slots_text(ss jsonb) returns text
+language sql immutable set search_path = public as $$
+  select coalesce(string_agg(slot_text(s), ', ' order by (s->>'d')::int, s->>'t'), '') from jsonb_array_elements(coalesce(ss, '[]'::jsonb)) s
+$$;
+
+-- Cuántas cuotas activas tienen ya ese hueco (para no vender más plazas fijas que el cupo).
+create or replace function slot_taken(p_center text, s jsonb, p_except uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from profiles x, jsonb_array_elements(coalesce(x.subs->'slots', '[]'::jsonb)) y
+  where x.center_id = p_center and x.id is distinct from p_except and x.subs is not null
+    and (y->>'d') = (s->>'d') and y->>'t' = s->>'t' and y->>'k' = s->>'k'
+$$;
+
+-- Comprueba los días elegidos para una cuota y los devuelve limpios.
+create or replace function slots_check(c centers, pl jsonb, p_slots jsonb, p_profile uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare s jsonb; e jsonb; out jsonb := '[]'; cap int; days int := plan_days(pl);
+begin
+  if jsonb_typeof(p_slots) <> 'array' or jsonb_array_length(p_slots) <> days then raise exception 'BAD_SLOTS'; end if;
+  for s in select * from jsonb_array_elements(p_slots) loop
+    select x into e from jsonb_array_elements(coalesce(c.week -> (s->>'d'), '[]'::jsonb)) x where x->>0 = s->>'t' and x->>1 = s->>'k' limit 1;
+    if e is null then raise exception 'BAD_SLOTS'; end if;
+    if nullif(pl->>'type', '') is not null and s->>'k' <> pl->>'type' then raise exception 'BAD_SLOTS'; end if;
+    if exists (select 1 from jsonb_array_elements(out) o where o->>'d' = s->>'d') then raise exception 'BAD_SLOTS'; end if;
+    cap := coalesce((e->>4)::int, (c.cfg->>'cap')::int, 8);
+    if slot_taken(c.id, s, p_profile) >= cap then raise exception 'SLOT_FULL'; end if;
+    out := out || jsonb_build_object('d', (s->>'d')::int, 't', s->>'t', 'k', s->>'k');
+  end loop;
+  return out;
+end $$;
+
+-- Da una clase recuperable por una clase fija cancelada (o sin plaza). Devuelve la fecha de caducidad, o null si ya tiene el máximo del mes.
+create or replace function give_recovery(p profiles, k classes, p_force boolean) returns date
+language plpgsql security definer set search_path = public as $$
+declare m date := date_trunc('month', k.date)::date; mx int; exp date;
+begin
+  select coalesce(nullif(cfg->>'recov', '')::int, 2) into mx from centers where id = p.center_id;
+  if not p_force and (select count(*) from recoveries r where r.profile_id = p.id and r.earned = m) >= mx then return null; end if;
+  exp := (m + interval '2 months' - interval '1 day')::date;
+  insert into recoveries (center_id, profile_id, earned, expires, from_class) values (p.center_id, p.id, m, exp, k.id);
+  return exp;
+end $$;
+
+-- Apunta al socio de cuota a sus clases fijas del periodo pagado.
+create or replace function fixed_book(p_profile uuid) returns int
+language plpgsql security definer set search_path = public as $$
+declare p profiles; k classes; upto timestamptz; n int := 0; nb int; exp date;
+begin
+  select * into p from profiles where id = p_profile;
+  if p.subs is null or jsonb_typeof(p.subs->'slots') <> 'array' then return 0; end if;
+  upto := to_timestamp(coalesce(nullif(p.subs->>'ends', '')::bigint, nullif(p.subs->>'next', '')::bigint, 0) / 1000.0);
+  for k in select x.* from classes x where x.center_id = p.center_id and x.starts_at > now() and x.starts_at < upto
+             and exists (select 1 from jsonb_array_elements(p.subs->'slots') s
+                          where (s->>'d')::int = extract(dow from x.date)::int and s->>'t' = x.time and s->>'k' = x.type)
+             and not exists (select 1 from bookings b where b.class_id = x.id and b.profile_id = p.id)
+             and not exists (select 1 from fixed_skips f where f.class_id = x.id and f.profile_id = p.id)
+           order by x.starts_at for update of x loop
+    select count(*) into nb from bookings where class_id = k.id and status = 'booked';
+    insert into fixed_skips (profile_id, class_id) values (p.id, k.id) on conflict do nothing;
+    if nb < k.cap then
+      insert into bookings (class_id, profile_id, status, src) values (k.id, p.id, 'booked', 'fixed');
+      n := n + 1;
+    else
+      exp := give_recovery(p, k, true);
+      perform notify_user(p.center_id, p.id, 'Tu clase fija de ' || class_label(k) || ' está completa. Te damos una clase para recuperar hasta el ' || to_char(exp, 'DD/MM') || '.');
+      insert into notifs (center_id, to_admin, text) values (p.center_id, true,
+        'No había plaza para la clase fija de ' || trim(coalesce(p.ficha->>'nombre', '') || ' ' || coalesce(p.ficha->>'apellidos', '')) || ' en ' || class_label(k) || '. Se le ha dado una clase recuperable.');
+    end if;
+  end loop;
+  return n;
+end $$;
+
+-- Quita las clases fijas a partir de una fecha (baja o fin de la cuota) y deja pasar a la lista de espera.
+create or replace function fixed_unbook(p_profile uuid, p_from timestamptz) returns void
+language plpgsql security definer set search_path = public as $$
+declare k uuid;
+begin
+  for k in select b.class_id from bookings b join classes x on x.id = b.class_id
+            where b.profile_id = p_profile and b.src = 'fixed' and x.starts_at >= greatest(p_from, now()) loop
+    delete from bookings where class_id = k and profile_id = p_profile;
+    delete from fixed_skips where class_id = k and profile_id = p_profile;
+    perform promote(k);
+  end loop;
+end $$;
+
+-- Cada hora (minuto 40): crea las clases de las próximas 4 semanas y apunta a cada socio de cuota a sus clases fijas.
+create or replace function fixed_book_all() returns int
+language plpgsql security definer set search_path = public as $$
+declare c text; p uuid; n int := 0;
+begin
+  for c in select id from centers loop perform ensure_classes(c); end loop;
+  for p in select id from profiles where jsonb_typeof(subs->'slots') = 'array' loop
+    begin n := n + fixed_book(p); exception when others then null; end;
+  end loop;
+  return n;
+end $$;
+select cron.schedule('clases-fijas', '40 * * * *', 'select public.fixed_book_all()');
+
 -- Solo las funciones públicas de la app se pueden llamar desde fuera.
 do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
@@ -1571,17 +1782,19 @@ do $$ declare f text; begin
                            'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)',
                            'n_units(text,int)','stripe_key(text)','stripe_on(text)','stripe_info(text,boolean)','url_enc(text)','form_enc(jsonb)','stripe_api(text,text,text,jsonb)',
                            'stripe_period_end(jsonb)','shop_lines(centers,jsonb)','shop_place(profiles,jsonb,text,text)','plan_quote(centers,text,text)',
-                           'stripe_fulfil(text,jsonb)','stripe_check(text)','stripe_sync()','stripe_renewals()'] loop
+                           'stripe_fulfil(text,jsonb)','stripe_check(text)','stripe_sync()','stripe_renewals()',
+                           'recov_list(uuid)','take_credit(uuid,uuid)','has_credit(uuid)','plan_days(jsonb)','slot_text(jsonb)','slots_text(jsonb)','slot_taken(text,jsonb,uuid)',
+                           'slots_check(centers,jsonb,jsonb,uuid)','give_recovery(profiles,classes,boolean)','fixed_book(uuid)','fixed_unbook(uuid,timestamptz)','fixed_book_all()'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
-  foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
+  foreach f in array array['hydrate()','book_class(uuid)','cancel_booking(uuid)','buy_plan(text,text,text,jsonb)','check_code(text)','my_rev()','client_media(uuid[])','push(jsonb)',
                            'admin_create_client(jsonb)','admin_add_credits(uuid,int,numeric,text,text)','admin_baja(uuid)','save_config(text,jsonb,jsonb)',
                            'clock(text,double precision,double precision,real)','clock_month(text,uuid)','admin_clock_add(uuid,text,timestamptz,text)','admin_set_staff(text,text)',
                            'save_worker(uuid,jsonb)','equipo_access(text,boolean)',
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
                            'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
                            'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)',
-                           'stripe_checkout(text,text,text,jsonb,text)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()'] loop
+                           'stripe_checkout(text,text,text,jsonb,text,jsonb)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()'] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

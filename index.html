@@ -27,7 +27,7 @@
   --bg:#F1ECE2; --surface:#FAF7F1; --surface-2:#E6DCC9; --ink:#3E4C38; --ink-2:#66705E; --line:#DDD3C0;
   --brand:#3E4C38; --on-brand:#F1ECE2; --accent:#B5714F; --accent-soft:#F0DDD1;
   --ok:#557A4C; --ok-soft:#DFE7D6; --warn:#A06A1E; --warn-soft:#F2E3C7; --full:#9C4A36; --full-soft:#F2D9D0;
-  --t-ref:#D8C8AC; --t-mat:#C9D3BC; --t-bar:#EBCDBB; --t-pre:#E6DCC9; --t-str:#D5DCCB;
+  --t-ref:#D8C8AC; --t-mat:#C9D3BC; --t-bar:#EBCDBB; --t-pre:#E6DCC9; --t-str:#D5DCCB; --t-kid:#F0DFB2; --t-teen:#CFD8DF;
   --shadow:0 1px 2px rgba(62,76,56,.06),0 6px 20px rgba(62,76,56,.06);
   --font:"Poppins",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --r:14px;
@@ -36,13 +36,13 @@
   --bg:#2B3527; --surface:#35412F; --surface-2:#425039; --ink:#F1ECE2; --ink-2:#C4BCA9; --line:#4C5A44;
   --brand:#F1ECE2; --on-brand:#3E4C38; --accent:#D08A66; --accent-soft:#5A4636;
   --ok:#A8C79A; --ok-soft:#3F5237; --warn:#E3B66E; --warn-soft:#57492F; --full:#E59A85; --full-soft:#5A3D35;
-  --t-ref:#5B5544; --t-mat:#4D5C43; --t-bar:#5E4A3D; --t-pre:#4E4A3E; --t-str:#46543F;
+  --t-ref:#5B5544; --t-mat:#4D5C43; --t-bar:#5E4A3D; --t-pre:#4E4A3E; --t-str:#46543F; --t-kid:#5E5435; --t-teen:#434F57;
   --shadow:0 1px 2px rgba(0,0,0,.2),0 6px 20px rgba(0,0,0,.18); color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#2B3527; --surface:#35412F; --surface-2:#425039; --ink:#F1ECE2; --ink-2:#C4BCA9; --line:#4C5A44;
   --brand:#F1ECE2; --on-brand:#3E4C38; --accent:#D08A66; --accent-soft:#5A4636;
   --ok:#A8C79A; --ok-soft:#3F5237; --warn:#E3B66E; --warn-soft:#57492F; --full:#E59A85; --full-soft:#5A3D35;
-  --t-ref:#5B5544; --t-mat:#4D5C43; --t-bar:#5E4A3D; --t-pre:#4E4A3E; --t-str:#46543F;
+  --t-ref:#5B5544; --t-mat:#4D5C43; --t-bar:#5E4A3D; --t-pre:#4E4A3E; --t-str:#46543F; --t-kid:#5E5435; --t-teen:#434F57;
   --shadow:0 1px 2px rgba(0,0,0,.2),0 6px 20px rgba(0,0,0,.18); color-scheme:dark}
 
 *{box-sizing:border-box}
@@ -104,7 +104,7 @@ main{padding-block:24px 64px}
 .cls .time b{display:block;font-size:20px;font-weight:500;line-height:1.1}
 .cls .time small{color:var(--ink-2);font-size:12px}
 .type{display:inline-block;padding:3px 9px;border-radius:6px;color:var(--ink)}
-.t-ref{background:var(--t-ref)}.t-mat{background:var(--t-mat)}.t-bar{background:var(--t-bar)}.t-pre{background:var(--t-pre)}.t-str{background:var(--t-str)}
+.t-ref{background:var(--t-ref)}.t-mat{background:var(--t-mat)}.t-bar{background:var(--t-bar)}.t-pre{background:var(--t-pre)}.t-str{background:var(--t-str)}.t-kid{background:var(--t-kid)}.t-teen{background:var(--t-teen)}
 .cls h3{font-size:16px;margin:8px 0 2px}
 .meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--ink-2)}
 .inst{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
@@ -2862,7 +2862,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 </script>
 <script>
 (() => {
-let CAP = 8, WAIT_MAX = 2, CANCEL_H = 12; const DAYS_AHEAD = 28;
+let CAP = 8, WAIT_MAX = 2, CANCEL_H = 20; const BAJA_DIAS = 10, RECOV_MAX = 2; const DAYS_AHEAD = 28;
 // Edición: 'alento' fija el diseño y el sector de Alento; 'multi' es la plantilla multisector para otros clientes.
 const EDITION = /*EDITION*/'alento';
 const KEY = EDITION === 'alento' ? 'alento-reservas-v1' : 'reservas-multisector-v1';
@@ -2915,26 +2915,29 @@ const AVISO_CATS = ['General','Cambio de horario','Clase cancelada','Recordatori
 const PIL_TYPES = {
   'Reformer':       { cls:'t-ref', room:'Sala Reformer', dur:50, desc:'Máquina con muelles. Fuerza, control y alineación.' },
   'Mat':            { cls:'t-mat', room:'Sala Suelo',    dur:50, desc:'Suelo con aros y pelotas. Core y movilidad.' },
-  'Barre':          { cls:'t-bar', room:'Sala Suelo',    dur:45, desc:'Pilates con barra a ritmo medio.' },
-  'Stretch':        { cls:'t-str', room:'Sala Suelo',    dur:45, desc:'Movilidad y estiramientos guiados.' }
+  'Barre':          { cls:'t-bar', room:'Sala Suelo',    dur:50, desc:'Pilates con barra a ritmo medio.' },
+  'Stretch':        { cls:'t-str', room:'Sala Suelo',    dur:50, desc:'Movilidad y estiramientos guiados.' },
+  'Pilates Kids':   { cls:'t-kid', room:'Sala Suelo',    dur:50, cap:8, desc:'De 6 a 14 años. Postura, espalda, coordinación y concentración.' },
+  'Teens Reformer': { cls:'t-teen', room:'Sala Reformer', dur:50, cap:6, desc:'De 12 a 16 años. Reformer adaptado a adolescentes.' }
 };
 const PIL_STAFF = {
   laura:{ name:'Laura Méndez', ini:'LM' }, sergio:{ name:'Sergio Paz', ini:'SP' },
   ana:{ name:'Ana Costa', ini:'AC' },      nerea:{ name:'Nerea Vilas', ini:'NV' }
 };
 // Plantilla semanal: 0 domingo … 6 sábado → [hora, tipo, instructor, nivel]
-const PIL_WEEK = {
-  1:[['08:00','Reformer','laura','Inicial'],['09:30','Mat','sergio','Todos'],['13:30','Reformer','nerea','Intermedio'],['18:00','Reformer','laura','Intermedio'],['19:15','Barre','sergio','Todos'],['20:30','Reformer','nerea','Avanzado']],
-  2:[['08:00','Mat','sergio','Todos'],['18:00','Reformer','nerea','Inicial'],['19:15','Reformer','laura','Intermedio'],['20:30','Stretch','ana','Todos']],
-  3:[['08:00','Reformer','nerea','Intermedio'],['09:30','Barre','sergio','Todos'],['13:30','Reformer','laura','Inicial'],['18:00','Mat','ana','Todos'],['19:15','Reformer','nerea','Avanzado'],['20:30','Reformer','laura','Inicial']],
-  4:[['08:00','Mat','sergio','Todos'],['18:00','Reformer','laura','Intermedio'],['19:15','Reformer','nerea','Intermedio'],['20:30','Barre','sergio','Todos']],
-  5:[['08:00','Reformer','laura','Todos'],['09:30','Mat','ana','Todos'],['18:00','Reformer','nerea','Intermedio'],['19:15','Stretch','ana','Todos']],
-  6:[['09:30','Reformer','laura','Todos'],['11:00','Mat','sergio','Todos']]
-};
+// Horario de apertura de Alento (enero 2027): L-V, clases de 50 min cada hora de 7:00 a 13:00 y de 15:00 a 21:00.
+const PIL_WEEK = (() => {
+  const special = { 1:{ '10:00':['Barre','Todos'], '17:00':['Teens Reformer','12-16 años'] }, 2:{ '17:00':['Pilates Kids','6-9 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
+    3:{ '10:00':['Barre','Todos'], '17:00':['Pilates Kids','10-14 años'], '18:00':['Teens Reformer','12-16 años'] }, 4:{ '17:00':['Pilates Kids','6-9 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
+    5:{ '10:00':['Barre','Todos'], '17:00':['Pilates Kids','10-14 años'] } };
+  const hours = [7,8,9,10,11,12,15,16,17,18,19,20].map(h => String(h).padStart(2, '0') + ':00'), w = {};
+  for (let d = 1; d <= 5; d++) w[d] = hours.map((t, j) => { const x = special[d][t] || ['Reformer','Todos']; return [t, x[0], j < 6 ? 'laura' : 'nerea', x[1]]; });
+  return w;
+})();
 // ---------- sectores ----------
 // Cada sector define vocabulario, capacidad por defecto, tipos de actividad, equipo y horario semanal de ejemplo.
 // Un tipo puede fijar su propio cupo (cap), p. ej. pistas de pádel para 4 o entrenamiento personal para 1.
-const CLS = ['t-ref','t-mat','t-bar','t-pre','t-str'];
+const CLS = ['t-ref','t-mat','t-bar','t-pre','t-str','t-kid','t-teen'];
 function weekFrom(times, satTimes, combos){
   const w = {};
   for (let d = 1; d <= 5; d++) w[d] = times.map((t,j) => [t, ...combos[(j + d*2) % combos.length]]);
@@ -2945,7 +2948,7 @@ const staffKey = n => n.toLowerCase().split(' ')[0].normalize('NFD').replace(/[^
 const staff = list => { const o = {}; list.forEach(n => { let k = staffKey(n), i = 2; while (o[k]) k = staffKey(n) + i++; o[k] = { name:n, ini:n.split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase() }; }); return o; };
 const types = list => Object.fromEntries(list.map(([name, room, dur, desc, cap], i) => [name, { cls:CLS[i % CLS.length], room, dur, desc, ...(cap ? { cap } : {}) }]));
 const SECTORS = {
-  pilates:{ label:'Pilates', noun:'pilates', unit:'clase', units:'clases', staffLabel:'Instructor', cap:8, wait:2, cancel:12,
+  pilates:{ label:'Pilates', noun:'pilates', unit:'clase', units:'clases', staffLabel:'Instructor', cap:8, wait:2, cancel:20,
     types:PIL_TYPES, staff:PIL_STAFF, week:PIL_WEEK },
   yoga:{ label:'Yoga', noun:'yoga', unit:'clase', units:'clases', staffLabel:'Profesor', cap:14, wait:3, cancel:6,
     types:types([['Hatha','Sala Shala',75,'Posturas mantenidas y respiración. Base para todos.'],['Vinyasa','Sala Shala',60,'Secuencias dinámicas enlazadas con la respiración.'],['Yin','Sala Luna',60,'Posturas largas y pasivas para soltar tensión.'],['Ashtanga','Sala Shala',90,'Serie fija y exigente. Requiere experiencia.'],['Meditación','Sala Luna',30,'Atención plena guiada.']]),
@@ -2991,17 +2994,29 @@ const U = n => n === 1 ? SEC.unit : SEC.units;
 const capOf = c => c.cap || (TYPES[c.type] && TYPES[c.type].cap) || CAP;
 // Bonos de ejemplo. Recepción los cambia en Ajustes (cfg.plans); until = solo hasta esa fecha, limit = número máximo de ventas.
 const DEFAULT_PLANS = [
-  { id:'p1',  name:'Clase suelta', classes:1,  price:16,  weeks:4,  perks:['Válida 4 semanas'] },
-  { id:'p4',  name:'Bono 4',       classes:4,  price:54,  weeks:6,  perks:['13,50 € por clase','Válido 6 semanas'] },
-  { id:'p8',  name:'Bono 8',       classes:8,  price:98,  weeks:8,  perks:['12,25 € por clase','Válido 8 semanas','Prioridad en lista de espera'], pop:true },
-  { id:'p12', name:'Bono 12',      classes:12, price:132, weeks:10, perks:['11 € por clase','Válido 10 semanas','Prioridad en lista de espera'] },
-  { id:'m8',  name:'Cuota mensual', classes:8,  price:89,  recurring:true, perks:['11,13 € por clase','Se renueva sola el día 1','Cancela cuando quieras'] }
+  { id:'p1',  name:'Clase suelta',    classes:1,  price:15,  perks:['Válida 30 días'] },
+  { id:'p4',  name:'Bono 4',          classes:4,  price:55,  perks:['Válido 2 meses'] },
+  { id:'p10', name:'Bono 10',         classes:10, price:120, perks:['Válido 3 meses'], pop:true },
+  { id:'p20', name:'Bono 20',         classes:20, price:210, perks:['Válido 3 meses'] },
+  { id:'m1',  name:'Reformer 1 día',  classes:0,  days:1, price:45, recurring:true },
+  { id:'m2',  name:'Reformer 2 días', classes:0,  days:2, price:80, recurring:true }
 ];
 const plans = () => Array.isArray(S.cfg.plans) ? S.cfg.plans : DEFAULT_PLANS;
 const planOpen = p => p.on !== false && !(p.until && p.until < ymd(new Date()));
-const perksOf = p => { const base = p.perks && p.perks.length ? p.perks : (p.classes > 1 ? [`${(p.price / p.classes).toLocaleString('es-ES', { maximumFractionDigits:2 })} € por clase`] : []);
-  // Cuotas: se cobran de fecha a fecha y la baja se pide a recepción con 15 días de antelación.
-  return p.recurring ? [...base.filter(x => !/renueva|cancela|baja/i.test(x)), 'Se renueva cada mes el mismo día', 'Baja avisando con 15 días de antelación'] : base; };
+const perksOf = p => { const base = p.perks && p.perks.length ? p.perks : (!p.recurring && p.classes > 1 ? [`${(p.price / p.classes).toLocaleString('es-ES', { maximumFractionDigits:2 })} € por clase`] : []);
+  // Cuotas: días fijos a la semana, se cobran de fecha a fecha y la baja se pide en la app con 10 días de antelación.
+  return p.recurring ? [...(p.intro ? [`${eur(p.intro)}/mes los ${p.introMonths || 3} primeros meses, después ${eur(p.price)}`] : []),
+    ...base.filter(x => !/renueva|cancela|baja|por clase|clases al mes|recuperable/i.test(x)), 'Siempre el mismo día y a la misma hora',
+    `Hasta ${RECOV_MAX} clases recuperables al mes siguiente`, 'Se renueva cada mes el mismo día', `Baja avisando con ${BAJA_DIAS} días de antelación`] : base; };
+// Cuotas: días por semana (las antiguas sin «days»: 2 si daban 8 clases o más) y precio de hoy (el de bienvenida si lo hay).
+const planDays = p => Math.max(1, Math.min(5, p.days || (p.classes >= 8 ? 2 : 1)));
+const daysTxt = n => n === 1 ? '1 día a la semana' : `${n} días a la semana`;
+const DOW_NAMES = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+const slotTxt = x => `${DOW_NAMES[x.d]} ${x.t} (${x.k})`;
+// Precio de la cuota este mes: el de bienvenida mientras dure (desde el alta), si no, el normal.
+const subNow = (sub, pl) => { const m = pl.introMonths || 3, end = new Date(sub.since || 0); end.setMonth(end.getMonth() + m);
+  return sub.intro && Date.now() < end.getTime() ? sub.intro : (sub.price || pl.price); };
+const slotsTxt = ss => (ss || []).slice().sort((a, b) => a.d - b.d || a.t.localeCompare(b.t)).map(slotTxt).join(' · ');
 const PRODUCTS = [
   { id:'tee',   name:'Camiseta Alento',      price:24, sizes:['XS','S','M','L','XL'], piece:'tee',    note:'Logotipo al centro del pecho' },
   { id:'socks', name:'Calcetines grip',       price:12, sizes:['35-38','39-42','43-46'], piece:'socks', note:'Antideslizantes, obligatorios en reformer' },
@@ -3181,7 +3196,7 @@ function applyHydrate(h){
     if (p.subs) S.subs[p.id] = p.subs; else delete S.subs[p.id];
   }
   S.classes = (h.classes || []).map(k => {
-    const c = { id:k.id, date:k.date, time:k.time, type:RENAMED[k.type] || k.type, instr:k.instr, level:k.level, cap:k.cap };
+    const c = { id:k.id, date:k.date, time:k.time, type:RENAMED[k.type] || k.type, instr:k.instr, level:k.level, cap:k.cap, fixed:!!k.fixed };
     if (!TYPES[c.type]) TYPES[c.type] = { cls:'t-mat', room:'', dur:50, desc:'' };
     if (!INSTR[c.instr]) INSTR[c.instr] = { name:c.instr || 'Por confirmar', ini:(c.instr || '?').slice(0,2).toUpperCase() };
     if (adm){ c.booked = k.booked || []; c.wait = k.wait || []; c.attended = k.attended || []; }
@@ -3193,7 +3208,7 @@ function applyHydrate(h){
   });
   S.msgs = (h.messages || []).map(m => ({ id:'d' + m.id, _db:m.id, _r:m.read, thread:m.thread, from:m.from_center ? 'centro' : m.thread, text:m.text, ts:m.ts, read:m.read, kind:m.kind, cat:m.cat }));
   S.notifs = (h.notifs || []).map(n => ({ _db:n.id, _r:n.read, uid:S.user, text:n.text, ts:n.ts, read:n.read }));
-  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; L.mail = h.mail || {}; L.stripe = h.stripe || { on:false }; L.payOpen = h.pay_open || 0; S.clock = h.clock || []; L.worker = p.worker || {};
+  L.role = p.role; L.staffKey = p.staff_key || ''; L.staff = h.staff || {}; L.mail = h.mail || {}; L.stripe = h.stripe || { on:false }; L.payOpen = h.pay_open || 0; L.recov = h.recov || []; L.slotsTaken = (h.slots_taken || []).map(x => ({ ...x, d:+x.d })); S.clock = h.clock || []; L.worker = p.worker || {};
   S.payments = (h.payments || []).map(y => ({ _db:y.id, uid:y.uid, concept:y.concept, amount:+y.amount, method:y.method, ts:y.ts }));
   S.accessLog = (h.access || []).map(a => ({ _db:a.id, uid:a.uid, ok:a.ok, title:a.title, manual:a.manual, ts:a.ts }));
   S.orders = (h.orders || []).map(o => ({ ...o, total:+o.total })); L.rewards = h.rewards || [];
@@ -3400,7 +3415,7 @@ async function poll(){
   refresh(true);
 }
 
-// Recepción tramita la baja de una cuota (el socio la pide con 15 días de antelación).
+// Recepción tramita la baja de una cuota (el socio la pide en la app con 10 días de antelación).
 function subBajaModal(uid){
   const sub = S.subs[uid], next = sub.next, after = new Date(next); after.setMonth(after.getMonth() + 1);
   const days = Math.floor((next - Date.now()) / 864e5);
@@ -3413,10 +3428,10 @@ function subBajaModal(uid){
   if (sub.cancelled) return modal(`<h2>Anular la baja</h2><p class="muted">La cuota de ${esc(SOCIOS[uid])} seguirá renovándose cada mes el mismo día.</p>
     <div class="actions"><button class="btn ghost" data-close>Volver</button><button class="btn" id="m_res">Anular la baja</button></div>`, m => m.querySelector('#m_res').onclick = () => run('resume', 'Baja anulada.'));
   modal(`<h2>Tramitar baja de la cuota</h2>
-    <p class="muted">${esc(SOCIOS[uid])} · próximo cargo el ${fmtDate(next)} (${days >= 0 ? `faltan ${days} días` : 'pendiente'}). La baja se pide con 15 días de antelación${days >= 15 ? ': está en plazo.' : ': está fuera de plazo, así que ese cargo se hace y termina al mes siguiente.'}</p>
+    <p class="muted">${esc(SOCIOS[uid])} · próximo cargo el ${fmtDate(next)} (${days >= 0 ? `faltan ${days} días` : 'pendiente'}). La baja se pide con ${BAJA_DIAS} días de antelación${days >= BAJA_DIAS ? ': está en plazo.' : ': está fuera de plazo, así que ese cargo se hace y termina al mes siguiente.'}</p>
     <div class="paylist" role="radiogroup" aria-label="Cuándo termina">
-      <label class="payopt" style="grid-template-columns:20px 1fr"><input type="radio" name="bw" value="period" ${days >= 15 ? 'checked' : ''}><span><b>Sin más cargos</b><small>Termina el ${fmtDate(next)}</small></span></label>
-      <label class="payopt" style="grid-template-columns:20px 1fr"><input type="radio" name="bw" value="next" ${days >= 15 ? '' : 'checked'}><span><b>Con un último cargo el ${fmtDate(next)}</b><small>Termina el ${fmtDate(after.getTime())}</small></span></label>
+      <label class="payopt" style="grid-template-columns:20px 1fr"><input type="radio" name="bw" value="period" ${days >= BAJA_DIAS ? 'checked' : ''}><span><b>Sin más cargos</b><small>Termina el ${fmtDate(next)}</small></span></label>
+      <label class="payopt" style="grid-template-columns:20px 1fr"><input type="radio" name="bw" value="next" ${days >= BAJA_DIAS ? '' : 'checked'}><span><b>Con un último cargo el ${fmtDate(next)}</b><small>Termina el ${fmtDate(after.getTime())}</small></span></label>
     </div>
     <div class="actions"><button class="btn ghost" data-close>Volver</button><button class="btn accent" id="m_bj">Tramitar baja</button></div>`, m => m.querySelector('#m_bj').onclick = () => {
       const w = m.querySelector('[name="bw"]:checked').value;
@@ -3475,6 +3490,7 @@ const save = () => {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){}
 };
 const me = () => S.user;
+const recovs = () => LIVE ? (L.recov || []) : [];
 const isAdmin = () => S.user === ADMIN;
 const isGuest = () => S.user === GUEST;
 const isStaff = () => LIVE && L.role === 'staff';
@@ -3488,7 +3504,7 @@ function sendMsg(thread, from, text, extra={}){
 // ---------- lógica de reservas ----------
 function book(c){
   if (hoursTo(c) <= 0) return;
-  if (S.credits[me()] < 1) return needCredits();
+  if (S.credits[me()] < 1 && !recovs().length) return needCredits();
   if (LIVE) return liveOp(() => rpc('book_class', { p_class:c.id }), r => r === 'booked' ? `Reserva confirmada: ${c.type}, ${c.time}` : `Estás en lista de espera (${r.split(':')[1]}.º). Te avisamos si queda plaza.`);
   if (c.booked.length < capOf(c)){
     c.booked.push(me()); S.credits[me()]--;
@@ -3513,7 +3529,10 @@ function promote(c){
   c.wait.forEach((uid,i) => { if (SOCIOS[uid]) notify(uid, `Subes al puesto ${i+1}.º de la lista de espera de ${c.type} (${c.time}).`); });
 }
 function cancel(c){
-  if (LIVE) return liveOp(() => rpc('cancel_booking', { p_class:c.id }), r => r.refund ? `Reserva cancelada. Te devolvemos la ${SEC.unit} al bono.` : `Reserva cancelada. Fuera de plazo: la ${SEC.unit} no se devuelve.`);
+  if (LIVE) return liveOp(() => rpc('cancel_booking', { p_class:c.id }), r => r.fixed
+    ? (r.recov ? `Clase fija cancelada. Puedes recuperarla hasta el ${fmtDay(r.recov, { day:'numeric', month:'long' })}: reserva otra en Horario.`
+       : r.late ? `Clase fija cancelada. Fuera de plazo: no se puede recuperar.` : `Clase fija cancelada. Ya tienes las ${RECOV_MAX} clases recuperables de este mes, así que esta no se recupera.`)
+    : r.refund ? `Reserva cancelada. Te devolvemos la ${SEC.unit} al bono.` : `Reserva cancelada. Fuera de plazo: la ${SEC.unit} no se devuelve.`);
   const refund = hoursTo(c) >= CANCEL_H;
   c.booked = c.booked.filter(u => u !== me());
   if (refund) S.credits[me()]++;
@@ -3558,7 +3577,9 @@ function confirmCancel(c){
   const h = hoursTo(c), refund = h >= CANCEL_H;
   modal(`<h2>¿Cancelar esta reserva?</h2>
     <div class="summary"><b>${c.type}</b> · ${cap1(fmtDay(c.date))}, ${c.time}<br><span class="muted">${INSTR[c.instr].name}</span></div>
-    <p class="muted" style="margin-top:12px">${refund
+    <p class="muted" style="margin-top:12px">${c.fixed ? (refund
+      ? `Es una de tus clases fijas. Como cancelas con más de ${CANCEL_H} horas de antelación, podrás recuperarla hasta el final del mes siguiente (como mucho ${RECOV_MAX} al mes).`
+      : `Es una de tus clases fijas y quedan menos de ${CANCEL_H} horas, así que no se podrá recuperar.`) : refund
       ? `Cancelas con más de ${CANCEL_H} horas de antelación, así que la ${SEC.unit} vuelve a tu bono.`
       : `Quedan menos de ${CANCEL_H} horas, así que la ${SEC.unit} no se devuelve al bono.`}
       ${c.wait.length ? ' Avisaremos a la primera persona de la lista de espera.' : ''}</p>
@@ -3788,7 +3809,7 @@ function payFooter(){
   ft.textContent = STRIPE() ? (STRIPE_TEST() ? 'Pagos con Stripe en modo de prueba: no se cobra nada.' : 'Pagos seguros con Stripe.') : 'Pagos de prueba: todavía no se cobra nada desde la app.';
 }
 const paidText = r => r.kind === 'gift' ? `Tarjeta regalo pagada. Código: ${r.code}.` : r.kind === 'shop' ? 'Pedido pagado. Te avisamos cuando esté listo en recepción.'
-  : r.kind === 'sub' ? `Cuota activada. Tienes ${S.credits[me()] || 0} ${U(S.credits[me()] || 0)} en tu bono.` : `Pago recibido. Tienes ${S.credits[me()] || 0} ${U(S.credits[me()] || 0)} en tu bono.`;
+  : r.kind === 'sub' ? `Cuota activada.${S.subs[me()] && S.subs[me()].slots ? ` Tus clases fijas: ${slotsTxt(S.subs[me()].slots)}.` : ''}` : `Pago recibido. Tienes ${S.credits[me()] || 0} ${U(S.credits[me()] || 0)} en tu bono.`;
 function giftModal(r){
   modal(`<h2>Tu tarjeta regalo</h2><p class="muted">${esc(r.name || 'Tarjeta regalo')}. Dale este código a quien quieras regalársela: lo escribe en Pagos, en «¿Tienes un código promocional?», y pulsa «Comprar». Solo se puede usar una vez.</p>
     <div class="summary" style="text-align:center;font-size:24px;letter-spacing:.06em;font-weight:500"><span class="num">${esc(r.code)}</span></div>
@@ -3828,7 +3849,7 @@ function checkout({ title, lines, total, onPaid, allowDesk, recurring, stripe })
   ];
   let method = opts[0].id;
   modal(`<h2>${title}</h2>
-    <div class="summary">${lines.map(l => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${l[0]}</span><span class="num">${eur(l[1])}</span></div>`).join('')}
+    <div class="summary">${lines.map(l => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${l[0]}</span><span class="num">${l[1] === null ? '' : eur(l[1])}</span></div>`).join('')}
       <div style="display:flex;justify-content:space-between;font-weight:500;border-top:1px solid var(--line);margin-top:8px;padding-top:8px"><span>${recurring ? 'Cada mes' : 'Total'}</span><span class="num">${eur(total)}</span></div></div>
     <form id="payForm" novalidate>
       <div class="paylist" role="radiogroup" aria-label="Método de pago">${opts.map(o => `<label class="payopt"><input type="radio" name="pm" value="${o.id}" ${o.id === method ? 'checked' : ''}><span class="pm-ic pm-${o.id.replace(/\d+$/,'')}" aria-hidden="true"></span><span><b>${o.label}</b><small>${o.sub}</small></span></label>`).join('')}</div>
@@ -3885,9 +3906,9 @@ function stripeCheckout({ title, lines, total, onPaid, allowDesk, recurring, str
     ...(allowDesk ? [{ id:'desk', label:'Pagar en recepción', sub:'Lo pagas en tu próxima visita' }] : [])];
   let method = 'stripe';
   modal(`<h2>${title}</h2>
-    <div class="summary">${lines.map(l => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${l[0]}</span><span class="num">${eur(l[1])}</span></div>`).join('')}
+    <div class="summary">${lines.map(l => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${l[0]}</span><span class="num">${l[1] === null ? '' : eur(l[1])}</span></div>`).join('')}
       <div style="display:flex;justify-content:space-between;font-weight:500;border-top:1px solid var(--line);margin-top:8px;padding-top:8px"><span>${recurring ? 'Hoy' : 'Total'}</span><span class="num">${eur(total)}</span></div></div>
-    ${recurring ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Se cobra hoy y después cada mes el mismo día. Puedes cancelar la renovación cuando quieras desde Pagos.</p>` : ''}
+    ${recurring ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Se cobra hoy y después cada mes el mismo día. Para darte de baja, solicítalo en Pagos con ${BAJA_DIAS} días de antelación.</p>` : ''}
     <form id="payForm" novalidate>
       <div class="paylist" role="radiogroup" aria-label="Método de pago">${opts.map(o => `<label class="payopt"><input type="radio" name="pm" value="${o.id}" ${o.id === method ? 'checked' : ''}><span class="pm-ic pm-${o.id === 'stripe' ? 'card' : o.id}" aria-hidden="true"></span><span><b>${o.label}</b><small>${o.sub}</small></span></label>`).join('')}</div>
       <div class="err" id="payErr" role="alert"></div>
@@ -3902,10 +3923,39 @@ function stripeCheckout({ title, lines, total, onPaid, allowDesk, recurring, str
       btn.disabled = true; btn.textContent = 'Abriendo el pago seguro…';
       try {
         await sync();
-        const r = await rpc('stripe_checkout', { p_kind:stripe.p_kind, p_plan:stripe.p_plan || null, p_code:stripe.p_code || null, p_items:stripe.p_items || null, p_return:appUrl() });
+        const r = await rpc('stripe_checkout', { p_kind:stripe.p_kind, p_plan:stripe.p_plan || null, p_code:stripe.p_code || null, p_items:stripe.p_items || null, p_return:appUrl(), p_slots:stripe.p_slots || null });
         location.assign(r.url);
       } catch(err){ btn.disabled = false; btn.textContent = `Pagar ${eur(total)}`; m.querySelector('#payErr').textContent = errText(err); }
     };
+  });
+}
+
+// Elegir los días fijos de una cuota: uno por día de la semana, del horario semanal (y de la actividad de la cuota, si la tiene).
+function slotPicker(p, onDone){
+  const n = planDays(p), sel = [];
+  const taken = x => (LIVE ? (L.slotsTaken || []) : Object.entries(S.subs).filter(([u]) => u !== me()).flatMap(([, v]) => v.slots || []))
+    .filter(y => +y.d === x.d && y.t === x.t && y.k === x.k).length;
+  const days = [1,2,3,4,5,6,0].filter(d => (WEEK[d] || []).some(r => !p.type || r[1] === p.type));
+  const opts = d => [...(WEEK[d] || [])].filter(r => !p.type || r[1] === p.type).sort((a, b) => a[0].localeCompare(b[0]))
+    .map(r => ({ d, t:r[0], k:r[1], full: taken({ d, t:r[0], k:r[1] }) >= (r[4] || CAP) }));
+  modal(`<h2>Elige tus ${n === 1 ? 'clase fija' : `${n} clases fijas`}</h2>
+    <p class="muted">${p.name}: ${daysTxt(n)}, siempre el mismo día y a la misma hora. Te apuntamos solos a esas clases mientras tengas la cuota.${n > 1 ? ' Elige días distintos.' : ''}</p>
+    <div id="slotList" style="display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;margin-top:8px">${days.map(d => `<div><div class="desc muted" style="margin-bottom:4px">${cap1(DOW_NAMES[d])}</div>
+      <div class="opts" role="group">${opts(d).map(o => `<button type="button" class="opt" data-slot="${d}|${o.t}|${esc(o.k)}" aria-pressed="false" ${o.full ? 'disabled title="Completa"' : ''}>${o.t}${p.type ? '' : ' ' + esc(o.k)}${o.full ? ' · completa' : ''}</button>`).join('')}</div></div>`).join('') || '<p class="muted">Todavía no hay horario publicado.</p>'}</div>
+    <div class="err" id="slotErr" role="alert"></div>
+    <div class="actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="slotOk" disabled>Continuar</button></div>`, m => {
+    const ok = m.querySelector('#slotOk');
+    const sync = () => { m.querySelectorAll('[data-slot]').forEach(b => { const [d, t, k] = b.dataset.slot.split('|'); b.setAttribute('aria-pressed', sel.some(x => x.d === +d && x.t === t && x.k === k)); });
+      ok.disabled = sel.length !== n; ok.textContent = sel.length === n ? 'Continuar' : `Elige ${n - sel.length} más`; };
+    m.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
+      const [d, t, k] = b.dataset.slot.split('|'), i = sel.findIndex(x => x.d === +d);
+      if (i >= 0 && sel[i].t === t && sel[i].k === k) sel.splice(i, 1);
+      else if (i >= 0) sel[i] = { d:+d, t, k };
+      else { if (sel.length >= n) sel.shift(); sel.push({ d:+d, t, k }); }
+      sync();
+    });
+    ok.onclick = () => { closeLayer(); onDone(sel.slice()); };
+    sync();
   });
 }
 
@@ -3921,18 +3971,20 @@ function viewPagos(){
   const subPlan = sub && (plans().find(p => p.id === sub.plan) || DEFAULT_PLANS.find(p => p.id === sub.plan) || { name:'Cuota mensual', price:0 });
   const shown = plans().filter(planOpen).sort((a, b) => !!(b.until || b.limit) - !!(a.until || a.limit)), today = ymd(new Date());
   const codesOn = isAdmin() || !LIVE ? (S.cfg.codes || []).some(c => c.on !== false && !(c.until && c.until < today)) : !!S.cfg.has_codes;
-  const price = p => promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price;
-  return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.</p></div></div>
-  ${sub ? `<div class="panel subcard"><div style="min-width:0"><div class="desc muted">Tu cuota mensual</div><h2>${subPlan.name} · ${eur(subPlan.price)}/mes</h2>
+  const price = p => p.recurring && p.intro ? p.intro : promoFor(p) ? Math.round(p.price * (100 - promoFor(p))) / 100 : p.price;
+  const rv = recovs();
+  return `<div class="view-head"><div><h1>Pagos</h1><p class="muted">Te ${n === 1 ? 'queda' : 'quedan'} <b class="num">${n}</b> ${U(n)} en tu bono.${rv.length ? ` Y ${rv.length === 1 ? 'tienes 1 clase' : `tienes ${rv.length} clases`} para recuperar (hasta el ${fmtDay(rv[0].expires, { day:'numeric', month:'long' })}).` : ''}</p></div></div>
+  ${sub ? `<div class="panel subcard"><div style="min-width:0"><div class="desc muted">Tu cuota mensual</div><h2>${subPlan.name} · ${eur(subNow(sub, subPlan))}/mes</h2>
     <p class="muted" style="margin:2px 0 0;font-size:13.5px">${sub.cancelled ? `Baja tramitada. Sigue activa hasta el ${fmtDate(sub.ends || sub.next)}.` : `Próximo cargo el ${fmtDate(sub.next)} · ${esc(sub.method)}`}</p>
-    ${sub.cancelled ? '' : `<p class="muted" style="margin:6px 0 0;font-size:12.5px">Para darte de baja, avísanos con 15 días de antelación al próximo cargo y la tramitamos nosotros.</p>`}</div>
+    ${sub.slots && sub.slots.length ? `<p style="margin:6px 0 0;font-size:13.5px">Tus clases fijas: <b>${esc(slotsTxt(sub.slots))}</b></p>` : ''}
+    ${sub.cancelled ? '' : `<p class="muted" style="margin:6px 0 0;font-size:12.5px">Para darte de baja, solicítalo aquí con ${BAJA_DIAS} días de antelación al próximo cargo y la tramitamos nosotros.</p>`}</div>
     ${sub.cancelled ? '' : sub.askedBaja ? '<span class="status wait">Baja solicitada</span>' : '<button class="btn ghost sm" id="subAsk">Solicitar la baja</button>'}</div>` : ''}
   <h2 class="section-t desc">Bonos y cuotas</h2>
   ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: ${esc(promoLabel())}</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
     : `<input id="promoIn" placeholder="¿Tienes un código promocional?" autocapitalize="characters" aria-label="Código promocional"><button class="btn ghost sm">Aplicar</button>`}</form>` : ''}
   <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
-    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}${p.recurring ? ' cada mes' : ''}</div>
+    <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) + (p.type ? ` · ${esc(p.type)}` : '') : `${p.classes} ${U(p.classes)}`}</div>
     ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button>
@@ -3953,22 +4005,30 @@ function viewPagos(){
 function afterPagos(root){
   const w = walletOf(me());
   root.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => {
-    const p = plans().find(x => x.id === b.dataset.plan), pct = promoFor(p), code = pct ? PROMO.code : null;
-    const amount = code ? Math.round(p.price * (100 - pct)) / 100 : p.price;
-    const lines = [[`${p.name} · ${p.classes} ${U(p.classes)}${p.recurring ? ' al mes' : ''}`, p.price]];
+    const p = plans().find(x => x.id === b.dataset.plan);
+    if (p.recurring) return slotPicker(p, slots => buyPlan(p, slots));
+    buyPlan(p, null);
+  });
+  function buyPlan(p, slots){
+    const intro = p.recurring && p.intro ? p.intro : null, pct = intro ? 0 : promoFor(p), code = pct ? PROMO.code : null;
+    const amount = intro !== null ? intro : code ? Math.round(p.price * (100 - pct)) / 100 : p.price;
+    const lines = [[p.recurring ? `${p.name} · ${daysTxt(planDays(p))}` : `${p.name} · ${p.classes} ${U(p.classes)}`, p.price]];
+    if (slots) lines.push([`Tus clases fijas: ${slotsTxt(slots)}`, null]);
+    if (intro !== null) lines.push([`Precio de bienvenida (${p.introMonths || 3} primeros meses)`, intro - p.price]);
     if (code) lines.push([`Código ${code} (−${pct} %)${p.recurring ? ', primer mes' : ''}`, amount - p.price]);
     const onPaid = method => {
-        if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code }), n => { PROMO = {}; return `Listo. Tienes ${n} ${U(n)} en tu bono.`; });
-        S.credits[me()] += p.classes; PROMO = {};
+        if (LIVE) return liveOp(() => rpc('buy_plan', { p_plan:p.id, p_method:method, p_code:code, p_slots:slots }), n => { PROMO = {}; return slots ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${n} ${U(n)} en tu bono.`; });
+        if (!p.recurring) S.credits[me()] += p.classes;
+        PROMO = {};
         S.payments.push({ uid:me(), ts:Date.now(), concept: (p.recurring ? `${p.name} (primer mes)` : p.name) + (code ? ` · código ${code}` : ''), amount, method, planId:p.id, code });
-        if (p.recurring) S.subs[me()] = { plan:p.id, since:Date.now(), next:nextMonth(), method };
-        notify(me(), `Pago recibido: ${p.name} (${eur(amount)}). Se han añadido ${p.classes} ${U(p.classes)} a tu bono.`);
-        save(); render(); toast(`Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
+        if (p.recurring){ const nx = new Date(); nx.setMonth(nx.getMonth() + 1); S.subs[me()] = { plan:p.id, since:Date.now(), next:nx.getTime(), method, days:planDays(p), slots, classes:0 }; }
+        notify(me(), p.recurring ? `Pago recibido: ${p.name} (${eur(amount)}). Tus clases fijas: ${slotsTxt(slots)}.` : `Pago recibido: ${p.name} (${eur(amount)}). Se han añadido ${p.classes} ${U(p.classes)} a tu bono.`);
+        save(); render(); toast(p.recurring ? `Cuota activada. Tus clases fijas: ${slotsTxt(slots)}.` : `Listo. Tienes ${S.credits[me()]} ${U(S.credits[me()])} en tu bono.`);
       };
     if (amount === 0 && code) return onPaid('Tarjeta regalo');
     checkout({ title: p.recurring ? `Suscribirme a ${p.name}` : `Comprar ${p.name}`, lines, total:amount, recurring:!!p.recurring, onPaid,
-      stripe:{ p_kind:'plan', p_plan:p.id, p_code:code } });
-  });
+      stripe:{ p_kind:'plan', p_plan:p.id, p_code:code, p_slots:slots } });
+  }
   // Regalar un bono: se paga y sale un código de un solo uso para ese bono.
   root.querySelectorAll('[data-gift]').forEach(b => b.onclick = () => {
     const p = plans().find(x => x.id === b.dataset.gift);
@@ -4010,7 +4070,7 @@ function afterPagos(root){
     });
   // El socio no cancela la cuota: pide la baja a recepción (mensaje + aviso) y recepción la tramita en su ficha.
   const sa = root.querySelector('#subAsk'); if (sa) sa.onclick = () => modal(`<h2>Solicitar la baja de la cuota</h2>
-    <p class="muted">Enviaremos tu solicitud a recepción. La baja hay que pedirla con 15 días de antelación al próximo cargo (${fmtDate(S.subs[me()].next)}): si faltan menos días, ese cargo se hace igualmente y la cuota termina al mes siguiente. Te confirmaremos la fecha.</p>
+    <p class="muted">Enviaremos tu solicitud a recepción. La baja hay que pedirla con ${BAJA_DIAS} días de antelación al próximo cargo (${fmtDate(S.subs[me()].next)}): si faltan menos días, ese cargo se hace igualmente y la cuota termina al mes siguiente. Te confirmaremos la fecha.</p>
     <div class="actions"><button class="btn ghost" data-close>Volver</button><button class="btn accent" id="m_sa">Enviar solicitud</button></div>`, m => m.querySelector('#m_sa').onclick = () => {
       S.subs[me()].askedBaja = Date.now();
       sendMsg(me(), me(), `Quiero darme de baja de la cuota mensual. Mi próximo cargo es el ${fmtDate(S.subs[me()].next)}.`);
@@ -4583,7 +4643,7 @@ function afterClientes(root){
 // ---------- ajustes del centro (sector y reglas) ----------
 let cfgDraft = null, cfgBase = '', ajDay = 1;
 const clone = o => JSON.parse(JSON.stringify(o));
-const LEVELS = ['Todos', 'Inicial', 'Intermedio', 'Avanzado'];
+const LEVELS = ['Todos', 'Inicial', 'Intermedio', 'Avanzado', '6-9 años', '10-14 años', '12-16 años'];
 const DOW = [[1,'L','lunes'],[2,'M','martes'],[3,'X','miércoles'],[4,'J','jueves'],[5,'V','viernes'],[6,'S','sábado'],[0,'D','domingo']];
 // Borrador de Ajustes: incluye horario, equipo, bonos, códigos y apertura para editarlos sin tocar S hasta guardar.
 function newDraft(){
@@ -4774,9 +4834,13 @@ function viewAjustes(){
       <p class="muted">Para un bono de preventa o fundador, pon una fecha límite y un número máximo de ventas: en la app saldrá destacado con las plazas que quedan.</p>
       ${d.plans.map((pl, i) => `<div class="aj-card"><div class="aj-grid">
         <div class="wide">${fld('Nombre', `plans.${i}.name`, pl.name, 'placeholder="Bono 8"')}</div>
-        ${num(cap1(SEC.units), `plans.${i}.classes`, pl.classes, 1, 200, 'step="1"')}
-        ${num('Precio (€)', `plans.${i}.price`, pl.price, 0, 5000, 'step="0.01"')}
         ${sel('Tipo', `plans.${i}.recurring`, pl.recurring ? '1' : '', [['', 'Bono'], ['1', 'Cuota mensual']])}
+        ${pl.recurring ? `<label class="field">Días por semana<select data-p="plans.${i}.days" data-int>${[1,2,3].map(n => `<option value="${n}" ${n === planDays(pl) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
+          : num(cap1(SEC.units), `plans.${i}.classes`, pl.classes, 1, 200, 'step="1"')}
+        ${num(pl.recurring ? 'Precio al mes (€)' : 'Precio (€)', `plans.${i}.price`, pl.price, 0, 5000, 'step="0.01"')}
+        ${pl.recurring ? `${sel('Actividad', `plans.${i}.type`, pl.type || '', [['', 'Cualquiera'], ...Object.keys(TYPES).map(t => [t, t])])}
+        ${num('Precio de bienvenida (€/mes)', `plans.${i}.intro`, pl.intro, 0, 5000, 'step="0.01" placeholder="Sin precio especial"')}
+        ${num('Meses con ese precio', `plans.${i}.introMonths`, pl.introMonths, 1, 24, 'step="1" placeholder="3"')}` : ''}
         ${fld('A la venta hasta', `plans.${i}.until`, pl.until, 'type="date"')}
         ${num('Máximo de ventas', `plans.${i}.limit`, pl.limit, 1, 9999, 'step="1" placeholder="Sin límite"')}
         ${fld('Etiqueta', `plans.${i}.tag`, pl.tag, 'placeholder="Preventa"')}
@@ -4806,6 +4870,7 @@ function viewAjustes(){
 
     <section class="aj-sec"><h2>Horario semanal</h2>
       <p class="muted">Se repite cada semana. Al guardar se actualizan las ${SEC.units} futuras que no tienen reservas.</p>
+      ${EDITION === 'alento' ? `<button type="button" class="btn ghost sm" data-act="load-week" style="margin-bottom:10px">Cargar el horario de apertura (L-V, 7-13 y 15-21 h)</button>` : ''}
       <div class="aj-days" role="group" aria-label="Día de la semana">${DOW.map(([n, l, name]) => `<button type="button" class="chip" data-act="day" data-i="${n}" aria-pressed="${n === ajDay}" aria-label="${name}">${l} <small class="muted">${(d.week[n] || []).length}</small></button>`).join('')}</div>
       <h3 style="margin:14px 0 0;font-size:15px">${cap1(DOW.find(x => x[0] === ajDay)[2])}</h3>
       ${rows.length ? rows.map((r, i) => `<div class="aj-class">
@@ -4855,6 +4920,7 @@ function afterAjustes(root){
     else if (/\.recurring$/.test(el.dataset.p)) v = el.value === '1';
     else if (el.hasAttribute('data-int')) v = parseInt(el.value, 10);
     setPath(d, el.dataset.p, v);
+    if (/\.recurring$/.test(el.dataset.p)) render();
   });
   root.querySelectorAll('[data-move]').forEach(el => el.onchange = () => {
     const [from, i] = el.dataset.move.split('.').map(Number), to = +el.value;
@@ -4888,6 +4954,12 @@ function afterAjustes(root){
       }
       case 'staff-on': case 'staff-off': return setStaffAccess(b.dataset.k, b.dataset.act === 'staff-on' ? (root.querySelector(`[data-staffmail="${b.dataset.k}"]`).value || '').trim() : '', d);
       case 'day': ajDay = i; break;
+      case 'load-week': {
+        // Sustituye el horario por el de apertura; las clases se reparten entre las dos primeras personas del equipo (cámbialo si hace falta).
+        const ks = Object.keys(keys), a = ks[0] || '', bb = ks[1] || a;
+        d.week = Object.fromEntries(Object.entries(PIL_WEEK).map(([n, list]) => [n, list.map(r => [r[0], r[1], r[2] === 'laura' ? a : bb, r[3], (TYPES[r[1]] && TYPES[r[1]].cap) || d.cap])]));
+        toast('Horario de apertura cargado. Revisa quién da cada clase y pulsa «Guardar ajustes».'); break;
+      }
       case 'add-class': { const list = d.week[ajDay] || (d.week[ajDay] = []), last = list[list.length - 1];
         list.push(last ? [last[0], last[1], last[2], last[3], last[4]] : ['18:00', Object.keys(TYPES)[0], Object.keys(keys)[0] || '', 'Todos', d.cap]); break; }
       case 'del-class': d.week[b.dataset.day != null ? +b.dataset.day : ajDay].splice(i, 1); break;
@@ -4915,7 +4987,7 @@ function afterAjustes(root){
     if (!d.plans.some(p => p.on !== false)) return toastErr('Deja al menos un bono a la venta.');
     for (const p of d.plans){
       if (!String(p.name || '').trim()) return toastErr('Pon nombre a todos los bonos.');
-      if (!(Number.isInteger(p.classes) && p.classes >= 1 && p.classes <= 200)) return toastErr(`«${p.name}»: el número de ${SEC.units} debe estar entre 1 y 200.`);
+      if (!p.recurring && !(Number.isInteger(p.classes) && p.classes >= 1 && p.classes <= 200)) return toastErr(`«${p.name}»: el número de ${SEC.units} debe estar entre 1 y 200.`);
       if (!(typeof p.price === 'number' && p.price >= 0)) return toastErr(`«${p.name}»: revisa el precio.`);
       if (p.limit != null && !(Number.isInteger(p.limit) && p.limit >= 1)) return toastErr(`«${p.name}»: el máximo de ventas debe ser un número entero.`);
     }
@@ -4940,7 +5012,7 @@ function afterAjustes(root){
     // limpieza antes de guardar
     d.rewards = d.rewards.map(g => ({ ...g, name:g.name.trim(), gift:String(g.gift || '').trim(), credits:g.credits || 0 }));
     d.products = d.products.map(p => ({ ...p, name:p.name.trim(), price:Math.round(p.price * 100) / 100, sizes:Array.isArray(p.sizes) ? p.sizes : String(p.sizes || '').split(',').map(x => x.trim()).filter(Boolean) }));
-    d.plans = d.plans.map(p => Object.fromEntries(Object.entries({ ...p, name:p.name.trim() }).filter(([k, v]) => v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
+    d.plans = d.plans.map(p => Object.fromEntries(Object.entries({ ...p, name:p.name.trim(), ...(p.recurring ? { classes:0, days:planDays(p) } : { days:null, type:null, intro:null, introMonths:null }) }).filter(([k, v]) => v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
     d.week = Object.fromEntries(Object.entries(d.week).filter(([, list]) => list.length).map(([n, list]) => [n, list.slice().sort((a, b) => a[0].localeCompare(b[0]))]));
     const apply = () => {
       const changedSector = d.sector !== S.cfg.sector;
@@ -5706,7 +5778,7 @@ function viewInfo(){
   <h2 class="section-t desc">Tarifas</h2>
   <div class="info-plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, special = p.until || p.limit;
     return `<div class="panel info-plan ${special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : ''}<div class="desc muted">${esc(p.name)}</div>
-      <div class="price num">${eur(p.price)}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.classes} ${U(p.classes)}</div>
+      <div class="price num">${eur(p.recurring && p.intro ? p.intro : p.price)}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) : `${p.classes} ${U(p.classes)}`}</div>
       ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
       <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; }).join('')}</div>
   <h2 class="section-t desc">Nuestras ${SEC.units}</h2>
