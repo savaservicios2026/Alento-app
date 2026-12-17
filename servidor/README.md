@@ -62,6 +62,13 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 - Cuotas: suscripción mensual de Stripe, cobrada de fecha a fecha (el día en que se contrató). Un código promocional en una cuota es un cupón de Stripe de una vez (solo primer mes). Cada hora (minuto 20, «stripe-cuotas») `stripe_renewals()` apunta los recibos pagados nuevos y suma las clases del mes, avisa si un cobro falla (past_due) y quita la cuota si Stripe la da por terminada. Bajas: el socio no puede cancelar desde la app (regla de Alento: avisa a recepción con 15 días de antelación); recepción la tramita en la ficha del cliente con `admin_sub_cancel(uid, 'period'|'next'|'resume')` (fin del mes pagado, después del próximo cobro, o anular la baja). `admin_baja` cancela la suscripción en Stripe.
 - Con Stripe conectado, `buy_plan` solo acepta lo que sale gratis (códigos del 100 %) y `shop_order` solo pedidos «En recepción». Sin Stripe, `centers.test_payments` sigue decidiendo si los pagos de la app son de prueba.
 
+### Cuotas por días fijos y clases recuperables (17/12)
+- Una cuota (bono con `recurring`) no da clases contadas: da `days` días por semana (1-3) con día, hora y actividad fijos (`type` opcional limita la actividad). Al suscribirse se eligen en la app (`subs.slots` = [{d, t, k}]); `slots_check` comprueba que existen en el horario semanal, que son días distintos y que quedan plazas fijas (cuotas activas en ese hueco < cupo).
+- `fixed_book(uid)` apunta al socio (bookings.src = 'fixed', sin gastar clases) a sus clases del periodo pagado (hasta `subs.next`, o `subs.ends` si hay baja). Se llama al pagar, al renovar, en `hydrate` y cada hora (pg_cron «clases-fijas», minuto 40, `fixed_book_all`). Los meses de 5 semanas tienen 5 clases. `fixed_skips` evita volver a apuntar una clase cancelada. Si la clase está llena, se le da una recuperable.
+- Cancelar una clase fija con la antelación de Ajustes (`cfg.cancel`, 20 h) da una clase recuperable (`recoveries`) que vale hasta el final del mes siguiente, como mucho `cfg.recov` (2) por mes. Al reservar se gasta antes una recuperable que el bono (`take_credit`).
+- Precio de bienvenida (fundadores): `intro` (€/mes) durante `introMonths` meses (3). En Stripe es un cupón de importe fijo que se repite esos meses; no admite además un código promocional.
+- Baja: el socio la solicita en la app con 10 días de antelación y recepción la tramita (`admin_sub_cancel`); al terminar se quitan sus clases fijas posteriores (`fixed_unbook`).
+
 ## Pendiente
 
 - Archivos adjuntos: de momento se guarda solo el nombre (falta Supabase Storage).
