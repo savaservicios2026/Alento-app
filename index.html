@@ -2882,12 +2882,18 @@ const DOCS = [
     body:'Los datos de salud son una categoría especial (art. 9 RGPD). Los usamos solo para adaptar los ejercicios y para tu seguridad, y solo los ven los instructores y la dirección del centro. Puedes retirar este consentimiento cuando quieras, aunque sin ellos no podremos adaptar las clases a tu situación.' },
   { id:'aptitud', req:true, v:'1.0', title:'Declaración de aptitud física y responsabilidad',
     body:'Declaro que no tengo contraindicación médica conocida para practicar pilates, que he informado con veracidad de mi estado de salud y que avisaré al centro de cualquier cambio (lesión, embarazo, intervención). Si tengo dudas, consultaré con mi médico antes de empezar.' },
+  // Solo para menores de 18 (Pilates Kids, Teens Reformer): lo firma el padre, la madre o el tutor legal.
+  { id:'menores', req:true, minor:true, v:'1.0', title:'Autorización del padre, madre o tutor legal (menores de 18 años)',
+    body:'Como padre, madre o tutor legal de la persona menor de edad inscrita, la autorizo a darse de alta y a participar en las clases de Alento adecuadas a su edad (Pilates Kids, Teens Reformer u otras que indique el centro). Declaro que los datos y la información de salud que he facilitado son ciertos, que no conozco ninguna contraindicación médica para que practique pilates y que avisaré al centro de cualquier cambio. Acepto en su nombre las normas del centro y los documentos de esta alta. Los menores de 14 años deben llegar acompañados y ser recogidos al terminar por las personas autorizadas que indico en la ficha, salvo que haya autorizado que salgan solos. Como sus datos son de una persona menor de 14 años, su tratamiento se basa en mi consentimiento como tutor (art. 7 LOPDGDD). Puedo retirar esta autorización cuando quiera.' },
   { id:'imagen', req:false, v:'1.0', title:'Uso de mi imagen en web y redes sociales',
     body:'Autorizo a Alento a usar fotos o vídeos en los que aparezca durante las clases para su web y redes sociales. Es opcional y puedo retirarlo en cualquier momento.' },
   { id:'comercial', req:false, v:'1.0', title:'Recibir novedades y promociones',
     body:'Acepto recibir por email o mensajes de la app información sobre novedades, eventos y promociones de Alento. Es opcional y puedo darme de baja cuando quiera.' }
 ];
 const ago = d => Date.now() - d*864e5;
+const isMinor = nac => age(nac) !== null && age(nac) < 18;
+// Documentos que le tocan a cada persona: la autorización del tutor solo a menores de 18.
+const docsFor = nac => DOCS.filter(d => !d.minor || isMinor(nac));
 const signedAll = (days, extra={}) => Object.fromEntries(DOCS.map(d => [d.id, { ok: extra[d.id] !== undefined ? extra[d.id] : true, ts: ago(days), v:d.v }]));
 const DEMO_CLIENTS = {
   u1:{ nombre:'Lucía', apellidos:'Rey Varela', dni:'12345678Z', nac:'1990-04-12', tel:'600 111 222', email:'lucia.rey@ejemplo.com', dir:'Rúa do Vilar 12, 15705 Santiago de Compostela',
@@ -3539,7 +3545,11 @@ function book(c){
   doBook(c, false);
 }
 function doBook(c, guest){
-  const n = guest ? 2 : 1;
+  const n = guest ? 2 : 1, cl = S.clients[me()];
+  // Menores: hace falta la autorización firmada por su padre, madre o tutor.
+  if (cl && isMinor(cl.nac) && !(cl.docs && cl.docs.menores && cl.docs.menores.ok)) return modal(`<h2>Falta la autorización del tutor</h2>
+    <p class="muted">Para reservar, su padre, madre o tutor legal tiene que firmar la autorización de menores en «Mi ficha».</p>
+    <div class="actions"><button class="btn ghost" data-close>Ahora no</button><button class="btn" id="goFicha">Ir a Mi ficha</button></div>`, m => m.querySelector('#goFicha').onclick = () => { closeLayer(); setTab('perfil'); });
   if (!canPay(c, n)) return needCredits(c, n);
   if (LIVE) return liveOp(() => rpc('book_class', { p_class:c.id, p_guest:guest }), r => r === 'booked' ? `Reserva confirmada: ${c.type}, ${c.time}${guest ? ', con acompañante' : ''}` : `Estás en lista de espera (${r.split(':')[1]}.º). Te avisamos si queda plaza.`);
   if (taken(c) + n <= capOf(c)){
@@ -4392,10 +4402,10 @@ const age = nac => { if (!nac) return null; const b = new Date(nac+'T12:00:00'),
 const fmtDate = ts => new Date(ts).toLocaleDateString('es-ES',{ day:'numeric', month:'short', year:'numeric' });
 const kb = n => n > 1e6 ? (n/1e6).toFixed(1).replace('.',',') + ' MB' : Math.round(n/1e3) + ' KB';
 function missing(c){
-  const out = DOCS.filter(d => d.req && !(c.docs[d.id] && c.docs[d.id].ok)).map(d => d.title);
+  const out = docsFor(c.nac).filter(d => d.req && !(c.docs[d.id] && c.docs[d.id].ok)).map(d => d.title);
   if (!c.firma) out.push('Firma del cliente');
   if (!c.emerg || !c.emerg.nombre || !c.emerg.tel) out.push('Contacto de emergencia');
-  if (age(c.nac) !== null && age(c.nac) < 18 && !(c.tutor && c.tutor.nombre)) out.push('Autorización del tutor legal');
+  if (isMinor(c.nac) && !(c.tutor && c.tutor.nombre)) out.push('Datos del tutor legal');
   return out;
 }
 // Avatar del cliente: su foto si la ha puesto, si no sus iniciales.
@@ -4439,7 +4449,7 @@ function docBlock(d, checked, prefix){
 
 // ----- registro -----
 let reg = null;
-const newReg = byAdmin => ({ step:1, byAdmin, d:{ nombre:'', apellidos:'', dni:'', nac:'', tel:'', email:'', dir:'', pass:'', en:'', et:'', er:'', tn:'', td:'' },
+const newReg = byAdmin => ({ step:1, byAdmin, d:{ nombre:'', apellidos:'', dni:'', nac:'', tel:'', email:'', dir:'', pass:'', en:'', et:'', er:'', tn:'', td:'', tt:'', tr:'Madre', tk:'', ts:false },
   salud:{ lesiones:'', embarazo:'No', patologias:'', medicacion:'', obs:'' }, docs:{}, firma:null, archivos:[], err:'' });
 let accesoMode = 'entrar';
 const inp = (id, label, val, attrs='') => `<label class="field">${label}<input id="r_${id}" data-k="${id}" value="${esc(val)}" ${attrs}></label>`;
@@ -4455,7 +4465,11 @@ function registroHTML(){
     ${r.byAdmin ? '' : inp('pass','Contraseña (mínimo 8 caracteres)',d.pass,'type="password" autocomplete="new-password"')}
     <h3 class="sub">Contacto de emergencia</h3>
     <div class="grid3">${inp('en','Nombre',d.en)}${inp('et','Teléfono',d.et,'type="tel"')}${inp('er','Relación',d.er,'placeholder="Pareja, madre…"')}</div>
-    ${minor ? `<h3 class="sub">Tutor legal</h3><p class="muted" style="margin:0;font-size:13px">Eres menor de 18 años: un padre, madre o tutor debe autorizar el alta y firmar.</p><div class="grid2">${inp('tn','Nombre del tutor',d.tn)}${inp('td','DNI del tutor',d.td)}</div>` : ''}`;
+    ${minor ? `<h3 class="sub">Padre, madre o tutor legal</h3><p class="muted" style="margin:0;font-size:13px">Es menor de 18 años: su padre, madre o tutor legal tiene que autorizar el alta y firmar. ${age(d.nac) < 14 ? 'Si no tiene DNI, déjalo en blanco. Puedes usar el teléfono y el email del tutor.' : ''}</p>
+      <div class="grid2">${inp('tn','Nombre y apellidos del tutor',d.tn)}${inp('td','DNI del tutor',d.td)}${inp('tt','Teléfono del tutor',d.tt,'type="tel"')}
+      <label class="field">Relación<select data-k="tr" id="r_tr">${['Madre','Padre','Tutor legal'].map(o => `<option ${o === d.tr ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div>
+      ${age(d.nac) < 14 ? `${inp('tk','Personas autorizadas para recogerle (nombre y DNI)',d.tk,'placeholder="Ej.: Ana López (12345678Z), abuela"')}
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="r_ts" ${d.ts ? 'checked' : ''}><span>Autorizo que salga solo/a al terminar la clase</span></label>` : ''}` : ''}`;
   if (r.step === 2) body = `
     <p class="muted" style="margin:0 0 4px;font-size:13.5px">Esta información la ven solo tus instructores y la dirección del centro, para adaptar los ejercicios.</p>
     <label class="field">Lesiones o dolencias<textarea data-s="lesiones" rows="2" placeholder="Ej.: dolor lumbar, operación de rodilla en 2022…">${esc(r.salud.lesiones)}</textarea></label>
@@ -4468,7 +4482,7 @@ function registroHTML(){
   if (r.step === 3) body = `
     <p class="muted" style="margin:0;font-size:13.5px">Lee y acepta los documentos. Los obligatorios son necesarios para darte de alta.</p>
     <button type="button" class="btn ghost sm" id="r_all" style="align-self:flex-start;margin-top:10px">Aceptar todos los obligatorios</button>
-    <div class="docs">${DOCS.map(doc => docBlock(doc, r.docs[doc.id], 'r_doc_')).join('')}</div>
+    <div class="docs">${docsFor(r.d.nac).map(doc => docBlock(doc, r.docs[doc.id], 'r_doc_')).join('')}</div>
     <h3 class="sub">Firma${minor ? ' del tutor legal' : ''}</h3>
     ${sigBox('r_sig')}
     <p class="muted" style="font-size:12px;margin:8px 0 0">Al firmar quedan registrados la fecha, la hora y la versión de cada documento aceptado.</p>`;
@@ -4486,17 +4500,19 @@ function validateStep(){
   const r = reg, d = r.d;
   if (r.step === 1){
     if (!d.nombre.trim() || !d.apellidos.trim()) return 'Escribe tu nombre y apellidos.';
-    if (!validDni(d.dni)) return 'El DNI o NIE no es válido. Revisa los números y la letra.';
+    if ((d.dni.trim() || !(age(d.nac) < 14)) && !validDni(d.dni)) return age(d.nac) < 14 ? 'El DNI no es válido. Si aún no tiene DNI, déjalo en blanco.' : 'El DNI o NIE no es válido. Revisa los números y la letra.';
     if (!d.nac || age(d.nac) < 0 || age(d.nac) > 110) return 'Indica tu fecha de nacimiento.';
     if (d.tel.replace(/\D/g,'').length < 9) return 'El teléfono debe tener al menos 9 dígitos.';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) return 'El email no es válido.';
     if (Object.values(S.clients).some(c => !c.baja && (c.email || '').toLowerCase() === d.email.toLowerCase())) return 'Ya hay una cuenta con ese email. Entra con ella desde «Entrar».';
     if (!r.byAdmin && d.pass.length < 8) return 'La contraseña debe tener al menos 8 caracteres.';
     if (!d.en.trim() || d.et.replace(/\D/g,'').length < 9) return 'Añade un contacto de emergencia con nombre y teléfono.';
-    if (age(d.nac) < 18 && (!d.tn.trim() || !validDni(d.td))) return 'Al ser menor de edad, añade el nombre y un DNI válido del tutor legal.';
+    if (age(d.nac) < 18 && (!d.tn.trim() || !validDni(d.td))) return 'Al ser menor de edad, añade el nombre y un DNI válido del padre, madre o tutor legal.';
+    if (age(d.nac) < 18 && d.tt.replace(/\D/g,'').length < 9) return 'Añade el teléfono del padre, madre o tutor legal.';
+    if (age(d.nac) < 14 && !d.ts && !d.tk.trim()) return 'Indica quién puede recogerle al terminar la clase, o marca que puede salir solo/a.';
   }
   if (r.step === 3){
-    const pend = DOCS.filter(x => x.req && !r.docs[x.id]);
+    const pend = docsFor(r.d.nac).filter(x => x.req && !r.docs[x.id]);
     if (pend.length) return `Falta aceptar: ${pend.map(x => x.title).join(', ')}.`;
     if (!r.firma) return 'Firma en el recuadro para terminar.';
   }
@@ -4506,8 +4522,8 @@ function fichaFromReg(r){
   const d = r.d, now = Date.now();
   return { nombre:d.nombre.trim(), apellidos:d.apellidos.trim(), dni:d.dni.toUpperCase().replace(/[\s-]/g,''), nac:d.nac, tel:d.tel.trim(), email:d.email.trim(), dir:d.dir.trim(),
     emerg:{ nombre:d.en.trim(), tel:d.et.trim(), rel:d.er.trim() }, salud:{ ...r.salud },
-    docs:Object.fromEntries(DOCS.map(x => [x.id, { ok:!!r.docs[x.id], ts:now, v:x.v }])), firma:r.firma, alta:now,
-    archivos:r.archivos.map(f => ({ ...f, ts:now })), derechos:[], tutor: age(d.nac) < 18 ? { nombre:d.tn.trim(), dni:d.td.toUpperCase() } : null, origen: r.byAdmin ? 'Recepción' : 'App' };
+    docs:Object.fromEntries(docsFor(d.nac).map(x => [x.id, { ok:!!r.docs[x.id], ts:now, v:x.v }])), firma:r.firma, alta:now,
+    archivos:r.archivos.map(f => ({ ...f, ts:now })), derechos:[], tutor: age(d.nac) < 18 ? { nombre:d.tn.trim(), dni:d.td.toUpperCase(), tel:d.tt.trim(), rel:d.tr, ...(age(d.nac) < 14 ? { recoge:d.tk.trim(), solo:!!d.ts } : {}) } : null, origen: r.byAdmin ? 'Recepción' : 'App' };
 }
 function welcomeClient(uid, byAdmin){
   const c = S.clients[uid], trial = byAdmin ? 0 : (S.cfg.trial || 0);
@@ -4528,7 +4544,9 @@ function bindRegistro(root, onDone){
   root.querySelectorAll('[data-k]').forEach(el => el.oninput = () => { r.d[el.dataset.k] = el.value; if (el.dataset.k === 'nac'){ const was = root.querySelector('#r_tn'); const minor = age(el.value) !== null && age(el.value) < 18; if (!!was !== minor) render(); } });
   root.querySelectorAll('[data-s]').forEach(el => el.oninput = el.onchange = () => r.salud[el.dataset.s] = el.value);
   root.querySelectorAll('[data-doc]').forEach(el => el.onchange = () => r.docs[el.dataset.doc] = el.checked);
-  const all = root.querySelector('#r_all'); if (all) all.onclick = () => { DOCS.filter(x => x.req).forEach(x => r.docs[x.id] = true); root.querySelectorAll('[data-doc]').forEach(el => el.checked = !!r.docs[el.dataset.doc]); };
+  const rts = root.querySelector('#r_ts'); if (rts) rts.onchange = () => r.d.ts = rts.checked;
+  const rtr = root.querySelector('#r_tr'); if (rtr) rtr.onchange = () => r.d.tr = rtr.value;
+  const all = root.querySelector('#r_all'); if (all) all.onclick = () => { docsFor(r.d.nac).filter(x => x.req).forEach(x => r.docs[x.id] = true); root.querySelectorAll('[data-doc]').forEach(el => el.checked = !!r.docs[el.dataset.doc]); };
   const file = root.querySelector('#r_file'); if (file) file.onchange = () => { [...file.files].forEach(f => r.archivos.push({ name:f.name, size:f.size })); render(); };
   const sig = root.querySelector('#r_sig'); if (sig){ const clear = mountSig(sig, v => { r.firma = v; sig.parentNode.classList.toggle('signed', !!v); }); root.querySelector('#r_sigClear').onclick = clear; r.firma = null; }
   const back = root.querySelector('#r_back'); if (back) back.onclick = () => { r.step--; r.err = ''; render(); };
@@ -4592,7 +4610,8 @@ function fichaHTML(uid, viewer){
     ${miss.length ? `<div class="alert"><b>Falta:</b> ${miss.map(esc).join(' · ')}${adm ? ' <button class="btn sm" id="f_ask">Pedir que lo complete</button>' : ''}</div>` : ''}
     ${adm && LIVE && !c._cuenta ? `<p class="muted" style="font-size:13px;margin:0 0 10px">Todavía no ha creado su cuenta en la app. Cuando se registre con ${c.email ? esc(c.email) : 'su email'}, verá esta ficha.</p>` : ''}
     ${adm ? `<div class="kpis"><div><b class="num">${S.credits[uid] || 0}</b><span>${SEC.units} en el bono${typedList(uid).map(([t, k]) => ` · ${k} de ${esc(t)}`).join('')}</span><button class="linkbtn" id="f_credits">Añadir ${SEC.units}</button></div>${S.subs[uid] ? `<div><b class="num" style="font-size:15px">${S.subs[uid].cancelled ? 'Baja: ' + fmtDate(S.subs[uid].ends || S.subs[uid].next) : 'Cobro: ' + fmtDate(S.subs[uid].next)}</b><span>cuota mensual</span><button class="linkbtn" id="f_sub">${S.subs[uid].cancelled ? 'Anular la baja' : 'Tramitar baja'}</button></div>` : ''}<div><b class="num">${booked}</b><span>reservas próximas</span></div><div><b class="num">${eur(paid)}</b><span>pagado en total</span></div></div>` : ''}
-    <section class="fsec"><h3>Datos personales <button class="btn ghost sm" id="f_edit" style="margin-left:auto">Editar datos</button></h3><dl class="dl">${row('DNI / NIE', c.dni)}${row('Fecha de nacimiento', c.nac && fmtDay(c.nac,{day:'numeric',month:'long',year:'numeric'}))}${row('Teléfono', c.tel)}${row('Email', c.email)}${row('Dirección', c.dir)}${c.tutor ? row('Tutor legal', c.tutor.nombre + ' · ' + c.tutor.dni) : ''}</dl></section>
+    <section class="fsec"><h3>Datos personales <button class="btn ghost sm" id="f_edit" style="margin-left:auto">Editar datos</button></h3><dl class="dl">${row('DNI / NIE', c.dni)}${row('Fecha de nacimiento', c.nac && fmtDay(c.nac,{day:'numeric',month:'long',year:'numeric'}))}${row('Teléfono', c.tel)}${row('Email', c.email)}${row('Dirección', c.dir)}</dl></section>
+    ${c.tutor ? `<section class="fsec"><h3>Padre, madre o tutor legal</h3><dl class="dl">${row(c.tutor.rel || 'Tutor legal', c.tutor.nombre + (c.tutor.dni ? ' · ' + c.tutor.dni : ''))}${row('Teléfono', c.tutor.tel)}${c.tutor.recoge !== undefined || c.tutor.solo ? row('Recogida', c.tutor.solo ? 'Puede salir solo/a' + (c.tutor.recoge ? ' · también: ' + c.tutor.recoge : '') : c.tutor.recoge) : ''}</dl></section>` : ''}
     ${adm ? `<section class="fsec"><h3>Descuento familiar</h3><label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="f_fam" ${famOf(uid) ? 'checked' : ''} style="margin-top:3px"> <span>Tiene el descuento familiar del ${famPct()} % en bonos y en la cuota mensual</span></label><p class="muted" style="font-size:12.5px;margin:6px 0 0">Márcalo a cada miembro de la familia.${S.subs[uid] ? ' Si ya tiene cuota, cambia también el precio de los próximos meses.' : ''}</p></section>`
       : famOf(uid) ? `<section class="fsec"><h3>Descuento familiar</h3><p style="margin:0;font-size:14px">Tienes el descuento familiar del ${famPct()} % en bonos y en tu cuota mensual.</p></section>` : ''}
     <section class="fsec"><h3>Avisos</h3><label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="f_remind" ${c.noRemind ? '' : 'checked'} style="margin-top:3px"> <span>${adm ? 'Recibe' : 'Recibir'} por correo el recordatorio de ${adm ? 'sus' : 'mis'} ${SEC.units} el día anterior${S.cfg.remind && S.cfg.remind.on ? '' : ' <span class="muted">(el centro aún no lo tiene activado)</span>'}</span></label><p class="muted" style="font-size:12.5px;margin:6px 0 0">El aviso dentro de la app llega siempre.</p></section>
@@ -4602,7 +4621,7 @@ function fichaHTML(uid, viewer){
       <dl class="dl">${row('Lesiones o dolencias', c.salud.lesiones)}${row('Embarazo', c.salud.embarazo)}${row('Patologías', c.salud.patologias)}${row('Medicación', c.salud.medicacion)}${row('Observaciones', c.salud.obs)}</dl></section>
     <section class="fsec"><h3>Consentimientos y documentos</h3>
       <div class="table-wrap"><table><thead><tr><th>Documento</th><th>Estado</th><th>Fecha</th><th></th></tr></thead><tbody>
-      ${DOCS.map(d => { const st = c.docs[d.id] || {}; const ok = st.ok;
+      ${docsFor(c.nac).map(d => { const st = c.docs[d.id] || {}; const ok = st.ok;
         const status = ok ? `<span class="status ok">${d.req ? 'Firmado' : 'Aceptado'}</span>` : d.req ? '<span class="status wait">Pendiente</span>' : '<span class="status" style="background:var(--surface-2)">No aceptado</span>';
         let act = '';
         if (!adm){ if (!ok) act = `<button class="btn sm" data-sign="${d.id}">${d.req ? 'Firmar' : 'Aceptar'}</button>`; else if (!d.req) act = `<button class="btn ghost sm" data-revoke="${d.id}">Retirar</button>`; }
@@ -4660,6 +4679,8 @@ function editModal(uid){
   modal(`<h2>Editar datos</h2>
     ${f('tel','Teléfono',c.tel,'type="tel"')}${f('email','Email',c.email,'type="email"')}${f('dir','Dirección',c.dir)}
     <h3 class="sub">Contacto de emergencia</h3>${f('en','Nombre',c.emerg.nombre)}<div class="row2">${f('et','Teléfono',c.emerg.tel,'type="tel"')}${f('er','Relación',c.emerg.rel)}</div>
+    ${isMinor(c.nac) ? `<h3 class="sub">Padre, madre o tutor legal</h3>${f('tn','Nombre y apellidos',(c.tutor || {}).nombre)}<div class="row2">${f('td','DNI',(c.tutor || {}).dni)}${f('tt','Teléfono',(c.tutor || {}).tel,'type="tel"')}</div>
+      ${age(c.nac) < 14 ? `${f('tk','Personas autorizadas para recogerle',(c.tutor || {}).recoge)}<label class="check" style="margin-top:8px"><input type="checkbox" id="e_ts" ${(c.tutor || {}).solo ? 'checked' : ''}><span>Puede salir solo/a al terminar la clase</span></label>` : ''}` : ''}
     <h3 class="sub">Salud</h3>${f('les','Lesiones o dolencias',c.salud.lesiones)}${f('pat','Patologías',c.salud.patologias)}${f('med','Medicación',c.salud.medicacion)}${f('obs','Observaciones',c.salud.obs)}
     <div class="err" id="e_err" role="alert"></div>
     <div class="actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="e_ok">Guardar cambios</button></div>`, m => {
@@ -4668,6 +4689,10 @@ function editModal(uid){
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('email'))) return m.querySelector('#e_err').textContent = 'El email no es válido.';
       Object.assign(c, { tel:v('tel'), email:v('email'), dir:v('dir') });
       c.emerg = { nombre:v('en'), tel:v('et'), rel:v('er') };
+      if (isMinor(c.nac)){
+        if (!v('tn') || !validDni(v('td'))) return m.querySelector('#e_err').textContent = 'Pon el nombre y un DNI válido del padre, madre o tutor.';
+        c.tutor = { ...(c.tutor || {}), nombre:v('tn'), dni:v('td').toUpperCase(), tel:v('tt'), ...(age(c.nac) < 14 ? { recoge:v('tk'), solo:m.querySelector('#e_ts').checked } : {}) };
+      }
       Object.assign(c.salud, { lesiones:v('les'), patologias:v('pat'), medicacion:v('med'), obs:v('obs') });
       if (!isAdmin()) notify(ADMIN, `${SOCIOS[uid]} ha actualizado sus datos en Mi ficha.`);
       closeLayer(); save(); render(); toast('Datos actualizados.');
