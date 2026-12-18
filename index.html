@@ -2930,9 +2930,10 @@ const PIL_STAFF = {
 // Plantilla semanal: 0 domingo … 6 sábado → [hora, tipo, instructor, nivel]
 // Horario de apertura de Alento (enero 2027): L-V, clases de 50 min cada hora de 7:00 a 13:00 y de 15:00 a 21:00.
 const PIL_WEEK = (() => {
-  const special = { 1:{ '10:00':['Barre','Todos'], '17:00':['Teens Reformer','12-16 años'] }, 2:{ '17:00':['Pilates Kids','6-9 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
-    3:{ '10:00':['Barre','Todos'], '17:00':['Pilates Kids','10-14 años'], '18:00':['Teens Reformer','12-16 años'] }, 4:{ '17:00':['Pilates Kids','6-9 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
-    5:{ '10:00':['Barre','Todos'], '17:00':['Pilates Kids','10-14 años'] } };
+  // Cambio de Pablo (18/12): Kids a las 16:00 y Teens martes y jueves a las 17:00.
+  const special = { 1:{ '10:00':['Barre','Todos'] }, 2:{ '16:00':['Pilates Kids','6-9 años'], '17:00':['Teens Reformer','12-16 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
+    3:{ '10:00':['Barre','Todos'], '16:00':['Pilates Kids','10-14 años'] }, 4:{ '16:00':['Pilates Kids','6-9 años'], '17:00':['Teens Reformer','12-16 años'], '18:00':['Barre','Todos'], '19:00':['Barre','Todos'] },
+    5:{ '10:00':['Barre','Todos'], '16:00':['Pilates Kids','10-14 años'] } };
   const hours = [7,8,9,10,11,12,15,16,17,18,19,20].map(h => String(h).padStart(2, '0') + ':00'), w = {};
   for (let d = 1; d <= 5; d++) w[d] = hours.map((t, j) => { const x = special[d][t] || ['Reformer','Todos']; return [t, x[0], j < 6 ? 'laura' : 'nerea', x[1]]; });
   return w;
