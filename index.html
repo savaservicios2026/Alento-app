@@ -265,6 +265,15 @@ td.r,th.r{text-align:right}
 
 /* modal, avisos, toast */
 .scrim{position:fixed;inset:0;background:rgba(30,36,27,.45);z-index:40;display:grid;place-items:center;padding:16px}
+.lsheet{position:fixed;inset:0;background:rgba(30,36,27,.5);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.lsheet .lbox{background:var(--surface,#fff);color:var(--text,#3E4C38);width:100%;max-width:680px;max-height:90vh;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-shadow:var(--shadow)}
+.lsheet .lhead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line,#e6dfd2)}
+.lsheet .lhead h2{margin:0;font-size:18px}
+.lsheet .lbody{overflow:auto;padding:6px 20px 28px;font-size:14px;line-height:1.6}
+.lsheet .lbody h3{font-size:15px;margin:18px 0 4px}
+@media (min-width:700px){.lsheet{align-items:center}.lsheet .lbox{border-radius:18px}}
+.legalinfo{font-size:12px;line-height:1.5;margin:18px 0 6px}
+a[data-legal],.lsheet .lbody a{color:var(--brand);text-decoration:underline}
 .modal{background:var(--bg);border-radius:18px;max-width:440px;width:100%;max-height:calc(100% - 32px);overflow:auto;padding:22px;box-shadow:var(--shadow)}
 .modal h2{font-size:20px;margin-bottom:6px}
 .modal .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
@@ -2872,23 +2881,28 @@ const SUPA = /*SUPA*/{"url": "https://dapkrxtvhjgyswqkzxxt.supabase.co", "key": 
 const LIVE = !!(SUPA.url && SUPA.key && window.supabase) && !/[?&]demo\b/.test(location.search);
 
 const ADMIN = 'admin', GUEST = 'guest';
-// Documentos que firma cada cliente. Plantillas genéricas: deben revisarlas un asesor legal antes de usarlas.
+// Documentos que firma cada cliente. Textos de protección de datos del asesor (dic. 2026) y documentos de la ficha con los datos de SAVA.
+const TITULAR = 'SAVA SERVICIOS DEPORTIVOS SL (C.I.F. B70370846), Rúa do Xeixo, nave H1 H2, Pol. Ind. de Bertoa, 15100 Carballo (A Coruña)';
+const DERECHOS_TXT = 'Puede ejercer sus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad escribiendo a <a href="mailto:administracion@savaservicios.com">administracion@savaservicios.com</a> con copia de su DNI, y reclamar ante la Agencia Española de Protección de Datos (aepd.es).';
+// Política de privacidad de la app (texto del asesor). Se abre con cualquier enlace data-legal="privacidad".
+const PRIVACY_HTML = "<h3>Derecho de información<\/h3><p>A los efectos de lo dispuesto en el Reglamento (UE) 2016/679 de 27 de abril de 2016 (GDPR), relativo a la protección de las personas físicas en lo que respecta al tratamiento de datos personales y a la libre circulación de estos datos y a la Ley Orgánica 3/2018 de 5 de diciembre, de protección de datos de carácter personal y garantía de los derechos digitales (LOPDGDD), se informa al usuario de la existencia de un tratamiento automatizado de datos de carácter personal creado por SAVA SERVICIOS DEPORTIVOS SL y bajo su responsabilidad con los datos personales que nos pudiera facilitar durante la navegación por nuestra aplicación ya bien sea en el momento de su registro o cuando remita un mensaje.<\/p><h3>Responsable de tratamiento<\/h3><ul><li><p><strong>Denominación social:<\/strong> SAVA SERVICIOS DEPORTIVOS SL “ALENTO PILATES”<\/p><\/li><li><p><strong>CIF<\/strong>: B70370846<\/p><\/li><li><p><strong>Domicilio social:<\/strong> RUA DO XEIXO NAVE H1 H2 POL IND DE BERTOA, 15100 - CARBALLO (A CORUÑA)<\/p><\/li><li><p><strong>Teléfono<\/strong>: 981732913<\/p><\/li><li><p><strong>Correo electrónico a efectos de comunicación<\/strong>: <a href=\"mailto:info@alentopilates.es\">info@alentopilates.es<\/a><\/p><\/li><\/ul><h3>Finalidad del tratamiento<\/h3><p>Le indicamos que la finalidad del tratamiento de sus datos es la descrita en cada uno de los formularios establecidos en la aplicación en los que usted nos facilita sus datos.<\/p><h3>Legitimación<\/h3><p>Artículo 6.1.a) del RGPD. El interesado dio su consentimiento para el tratamiento de sus datos personales para uno o varios fines específicos.<\/p><h3>Conservación y tratamiento de los datos<\/h3><p>Sus datos serán conservados durante el tiempo necesario para atender su solicitud, siempre y cuando no nos indique lo contrario ejerciendo su derecho de supresión, o durante el tiempo necesario para cumplir con las obligaciones legales y atender las posibles responsabilidades que pudieran derivar del cumplimiento de la finalidad para la que los datos fueron recabados. En caso de ser necesario, SAVA SERVICIOS DEPORTIVOS SL cancelará o rectificará los datos cuando resulten inexactos, incompletos o hayan dejado de ser necesarios para su finalidad, de conformidad con lo previsto en la legislación vigente en materia de Protección de Datos de Carácter Personal.<\/p><p>Mientras no nos comunique lo contrario, entenderemos que sus datos no han sido modificados, que usted se compromete a notificarnos cualquier variación y que tenemos el consentimiento para utilizarlos a fin de poder fidelizar la relación entre las partes.<\/p><p>Los datos facilitados no serán cedidos a terceros salvo en los casos en que exista una obligación legal.<\/p><p>SAVA SERVICIOS DEPORTIVOS SL no elaborará ningún tipo de “perfil”, en base a la información facilitada. No se tomarán decisiones automatizadas en base a perfiles.<\/p><p>De acuerdo con lo que establece la Ley 34/2002, de Servicios de la Sociedad de la Información y el Comercio Electrónico en su artículo 21, solicitaremos su consentimiento para poder realizar comunicaciones publicitarias que consideremos puedan ser de su interés, por correo electrónico o por cualquier otro medio de comunicación electrónica equivalente.<\/p><p>Usted tiene derecho a oponerse y/o retirar el consentimiento al tratamiento de los datos indicados anteriormente, en su caso, y en cualquier momento, sin que ello afecte a la licitud del tratamiento basado en el consentimiento previo a su retirada, mediante notificación al responsable del tratamiento en la/s dirección/es indicada/s.<\/p><h3>Medidas técnicas y organizativas<\/h3><p>SAVA SERVICIOS DEPORTIVOS SL adopta las medidas técnicas, controles y procedimientos de carácter físico, organizativo y tecnológico, razonablemente fiables y efectivos, orientados a preservar la integridad y la seguridad de sus datos y garantizar su privacidad. No obstante, no asume ninguna responsabilidad por los daños y perjuicios derivados de alteraciones que terceros puedan causar en los sistemas informáticos, documentos electrónicos o ficheros del usuario.<\/p><p>Además, todo el personal con acceso a los datos personales ha sido formado y tiene conocimiento de sus obligaciones con relación a los tratamientos de datos personales.<\/p><p>En el caso de los contratos que suscribimos con nuestros proveedores incluimos cláusulas en las que se les exige mantener el deber de secreto respecto a los datos de carácter personal a los que hayan tenido acceso en virtud del encargo realizado, así como implantar las medidas de seguridad técnicas y organizativas necesarias para garantizar la confidencialidad, integridad, disponibilidad y resiliencia permanentes de los sistemas y servicios de tratamiento de los datos personales.<\/p><p>Todas estas medidas de seguridad son revisadas de forma periódica para garantizar su adecuación y efectividad.<\/p><p>Sin embargo, la seguridad absoluta no se puede garantizar y no existe ningún sistema de seguridad que sea impenetrable por lo que, en el caso de cualquier información objeto de tratamiento y bajo nuestro control se viese comprometida como consecuencia de una brecha de seguridad, tomaremos las medidas adecuadas para investigar el incidente, notificarlo a la Autoridad de Control y, en su caso, a aquellos usuarios que se hubieran podido ver afectados para que tomen las medidas adecuadas.<\/p><h3>Derechos<\/h3><p>El usuario podrá ejercer los derechos de acceso, rectificación, supresión, oposición, limitación del tratamiento, portabilidad de datos y a no ser objeto de decisiones individualizadas automatizadas, en relación con los datos objeto del tratamiento, ante el responsable del tratamiento en la dirección anteriormente mencionada o por correo electrónico a <a href=\"mailto:administracion@savaservicios.com\">administracion@savaservicios.com<\/a>, adjuntando copia de su DNI o documento equivalente. En caso de que no haya obtenido satisfacción en el ejercicio de sus derechos, podrá presentar una reclamación ante la Autoridad de Control <em>en materia Protección de Datos competente,<\/em> siendo ésta la <em>Agencia Española de Protección de Datos,<\/em> y cuyos datos de contacto están accesibles en <em><a href=\"https://sedeagpd.gob.es/sede-electronica-web/vistas/formNuevaReclamacion/reclamacion.jsf\">https://sedeagpd.gob.es/sede-electronica-web/vistas/formNuevaReclamacion/reclamacion.jsf<\/a>.<\/em><\/p>";
 const DOCS = [
-  { id:'normas', req:true, v:'1.0', title:'Normas del centro y condiciones de contratación',
-    get body(){ return `Las reservas se hacen desde la app con un máximo de ${CAP} ${CAP === 1 ? 'persona' : 'personas'} por ${SEC.unit}, salvo que la actividad indique otro cupo. Las cancelaciones con al menos ${CANCEL_H} horas de antelación devuelven la ${SEC.unit} al bono. Los bonos son personales e intransferibles y caducan en el plazo indicado al comprarlos. Hay que respetar las normas de uso de las instalaciones y las indicaciones del equipo técnico.`; } },
-  { id:'privacidad', req:true, v:'1.0', title:'Información sobre protección de datos (RGPD y LOPDGDD)',
-    body:'Responsable: Alento Pilates [razón social, NIF y dirección]. Finalidad: gestionar tu alta como cliente, las reservas, los pagos y las comunicaciones del servicio. Legitimación: ejecución del contrato y, para lo opcional, tu consentimiento. Destinatarios: no se ceden datos a terceros salvo obligación legal y a los proveedores que nos prestan servicio (pagos, alojamiento) con contrato de encargo de tratamiento. Conservación: mientras seas cliente y después durante los plazos legales. Derechos: acceso, rectificación, supresión, oposición, limitación y portabilidad, escribiendo a [email de privacidad]. Puedes reclamar ante la Agencia Española de Protección de Datos (aepd.es).' },
-  { id:'salud', req:true, v:'1.0', title:'Consentimiento para tratar datos de salud',
-    body:'Los datos de salud son una categoría especial (art. 9 RGPD). Los usamos solo para adaptar los ejercicios y para tu seguridad, y solo los ven los instructores y la dirección del centro. Puedes retirar este consentimiento cuando quieras, aunque sin ellos no podremos adaptar las clases a tu situación.' },
-  { id:'aptitud', req:true, v:'1.0', title:'Declaración de aptitud física y responsabilidad',
-    body:'Declaro que no tengo contraindicación médica conocida para practicar pilates, que he informado con veracidad de mi estado de salud y que avisaré al centro de cualquier cambio (lesión, embarazo, intervención). Si tengo dudas, consultaré con mi médico antes de empezar.' },
+  // Se acepta en el paso 1 del registro con la casilla «He leído y acepto…» (reg:true); no se repite en el paso 3.
+  { id:'privacidad', req:true, reg:true, v:'2.0', title:'Política de privacidad y términos y condiciones de uso',
+    body:'De acuerdo a lo establecido en la legislación vigente en materia de Protección de Datos de Carácter Personal, Reglamento 2016/679 General de Protección de Datos (RGPD) y la Ley Orgánica 3/2018 de 5 de diciembre, de protección de datos de carácter personal y garantía de los derechos digitales (LOPDGDD), se le informa que los datos personales que nos facilite a través de dicho formulario serán tratados por SAVA SERVICIOS DEPORTIVOS SL, con la finalidad de gestionar su alta como usuario registrado, facilitar futuras compras, o permitirle el acceso a una información específica. Para más información consultar la <a href="#" data-legal="privacidad">política de privacidad</a> y los <a href="#" data-legal="terminos">términos y condiciones de uso</a>.' },
+  { id:'normas', req:true, v:'2.0', title:'Normas del centro y condiciones de contratación',
+    get body(){ return `Titular del centro: ${TITULAR}. Las reservas se hacen desde la app con un máximo de ${CAP} ${CAP === 1 ? 'persona' : 'personas'} por ${SEC.unit}, salvo que la actividad indique otro cupo. Las cancelaciones con al menos ${CANCEL_H} horas de antelación devuelven la ${SEC.unit} al bono; con menos antelación, la ${SEC.unit} se pierde. Los bonos son personales e intransferibles y caducan en el plazo indicado al comprarlos. La cuota mensual se cobra de fecha a fecha con la tarjeta guardada; la baja se solicita desde la app con al menos ${BAJA_DIAS} días de antelación a la siguiente renovación. Con cuota mensual se pueden recuperar como máximo ${RECOV_MAX} ${SEC.units} no disfrutadas, durante el mes siguiente. Los pagos con tarjeta los procesa Stripe; la app no guarda los datos de la tarjeta. Los menores de 18 años necesitan la autorización de su padre, madre o tutor legal. Hay que respetar las normas de uso de las instalaciones y las indicaciones del equipo técnico.`; } },
+  { id:'salud', req:true, v:'2.0', title:'Consentimiento para tratar datos de salud',
+    body:`Responsable: ${TITULAR}. Los datos de salud que facilito (lesiones, embarazo, patologías, medicación e informes que adjunte) son una categoría especial de datos y se tratan con mi consentimiento explícito (art. 9.2.a RGPD). Finalidad: adaptar los ejercicios a mi situación, velar por mi seguridad durante las clases y poder actuar en caso de urgencia. Solo acceden a ellos los instructores y la dirección del centro. No se ceden a terceros salvo obligación legal o para proteger mis intereses vitales en una urgencia (art. 9.2.c RGPD). Se conservan mientras sea cliente y se suprimen al darme de baja. Puedo retirar este consentimiento en cualquier momento, aunque entonces el centro no podrá adaptar las clases a mi situación. ${DERECHOS_TXT}` },
+  { id:'aptitud', req:true, v:'1.1', title:'Declaración de aptitud física y responsabilidad',
+    body:'Declaro que no tengo contraindicación médica conocida para practicar pilates, que he informado con veracidad de mi estado de salud y que avisaré al centro de cualquier cambio (lesión, embarazo, intervención). Si tengo dudas, consultaré con mi médico antes de empezar. Seguiré en todo momento las indicaciones del equipo técnico y usaré las máquinas y el material solo como me indiquen.' },
   // Solo para menores de 18 (Pilates Kids, Teens Reformer): lo firma el padre, la madre o el tutor legal.
-  { id:'menores', req:true, minor:true, v:'1.0', title:'Autorización del padre, madre o tutor legal (menores de 18 años)',
-    body:'Como padre, madre o tutor legal de la persona menor de edad inscrita, la autorizo a darse de alta y a participar en las clases de Alento adecuadas a su edad (Pilates Kids, Teens Reformer u otras que indique el centro). Declaro que los datos y la información de salud que he facilitado son ciertos, que no conozco ninguna contraindicación médica para que practique pilates y que avisaré al centro de cualquier cambio. Acepto en su nombre las normas del centro y los documentos de esta alta. Los menores de 14 años deben llegar acompañados y ser recogidos al terminar por las personas autorizadas que indico en la ficha, salvo que haya autorizado que salgan solos. Como sus datos son de una persona menor de 14 años, su tratamiento se basa en mi consentimiento como tutor (art. 7 LOPDGDD). Puedo retirar esta autorización cuando quiera.' },
-  { id:'imagen', req:false, v:'1.0', title:'Uso de mi imagen en web y redes sociales',
-    body:'Autorizo a Alento a usar fotos o vídeos en los que aparezca durante las clases para su web y redes sociales. Es opcional y puedo retirarlo en cualquier momento.' },
-  { id:'comercial', req:false, v:'1.0', title:'Recibir novedades y promociones',
-    body:'Acepto recibir por email o mensajes de la app información sobre novedades, eventos y promociones de Alento. Es opcional y puedo darme de baja cuando quiera.' }
+  { id:'menores', req:true, minor:true, v:'2.0', title:'Autorización del padre, madre o tutor legal (menores de 18 años)',
+    body:`Como padre, madre o tutor legal de la persona menor de edad inscrita, cuyos datos y los míos constan en esta ficha:<br><br>1. <b>Autorizo</b> su alta como cliente de Alento, centro de ${TITULAR}, y su participación en las clases adecuadas a su edad (Pilates Kids, Teens Reformer u otras que indique el centro), y acepto en su nombre las normas del centro y las condiciones de contratación.<br>2. <b>Declaro</b> que los datos y la información de salud que he facilitado son ciertos, que no conozco ninguna contraindicación médica para que practique pilates y que avisaré al centro de cualquier cambio.<br>3. <b>Entrada y salida</b>: los menores de 14 años deben llegar acompañados y ser recogidos al terminar la clase por mí o por las personas autorizadas que indico en la ficha, salvo que haya autorizado que salgan solos. Fuera del horario de su clase el centro no se hace cargo del menor.<br>4. <b>Urgencias</b>: autorizo al centro a avisar a los servicios de emergencia y a mí, o al contacto de emergencia, si sufre una lesión o un malestar durante la clase.<br>5. <b>Protección de datos</b>: los datos del menor y los míos los trata SAVA SERVICIOS DEPORTIVOS SL para gestionar su alta, las reservas, los pagos y la comunicación conmigo. Si el menor tiene menos de 14 años, el tratamiento se basa en mi consentimiento como titular de la patria potestad o tutela (art. 7 LOPDGDD); los datos de salud, en mi consentimiento explícito (art. 9.2.a RGPD). Las imágenes del menor solo se usarán si acepto además el documento «Uso de mi imagen». ${DERECHOS_TXT}<br>6. Puedo retirar esta autorización en cualquier momento avisando al centro.` },
+  { id:'imagen', req:false, v:'2.0', title:'Uso de mi imagen en web y redes sociales',
+    body:`Autorizo a ${TITULAR} a captar y publicar fotografías o vídeos en los que aparezca durante las clases y actividades de Alento, para darlas a conocer en la web alentopilates.es, en la app y en las redes sociales de Alento (como Instagram @alento.carballo), sin contraprestación y sin usos distintos (Ley Orgánica 1/1982 y art. 6.1.a RGPD). Si la persona inscrita es menor de edad, esta autorización la da su padre, madre o tutor legal. Es opcional: no aceptarla no afecta al servicio. Puedo retirarla en cualquier momento; desde entonces no se publicarán nuevas imágenes y se retirarán las ya publicadas en los canales que controla el centro. ${DERECHOS_TXT}` },
+  { id:'comercial', req:false, v:'2.0', title:'Recibir novedades y promociones',
+    body:`Acepto que ${TITULAR} me envíe por email o mensajes de la app información sobre novedades, eventos y promociones de Alento (art. 21 de la Ley 34/2002, LSSI, y art. 6.1.a RGPD). Es opcional y puedo darme de baja cuando quiera desde «Mi ficha» o escribiendo a <a href="mailto:info@alentopilates.es">info@alentopilates.es</a>.` }
 ];
 const ago = d => Date.now() - d*864e5;
 const isMinor = nac => age(nac) !== null && age(nac) < 18;
@@ -3616,6 +3630,15 @@ function modal(html, onMount){
   const f = scrim.querySelector('input,button.btn'); f && f.focus();
 }
 const closeLayer = () => { layer.innerHTML = ''; };
+// Política de privacidad y términos: hoja propia por encima de las ventanas, para poder leerlos sin perder lo que se está rellenando.
+function openLegal(which){
+  const t = which === 'terminos' ? { h:'Términos y condiciones de uso', b:`<p>${DOCS.find(x => x.id === 'normas').body}</p>` } : { h:'Política de privacidad', b:PRIVACY_HTML };
+  const el = document.createElement('div'); el.className = 'lsheet';
+  el.innerHTML = `<div class="lbox" role="dialog" aria-modal="true" aria-label="${t.h}"><div class="lhead"><h2>${t.h}</h2><button class="btn ghost sm" data-lclose>Cerrar</button></div><div class="lbody">${t.b}</div></div>`;
+  el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-lclose]')) el.remove(); });
+  document.body.appendChild(el);
+}
+document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('[data-legal]'); if (a){ e.preventDefault(); e.stopPropagation(); openLegal(a.dataset.legal); } }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLayer(); });
 
 function needCredits(c, n = 1){
@@ -4452,6 +4475,12 @@ let reg = null;
 const newReg = byAdmin => ({ step:1, byAdmin, d:{ nombre:'', apellidos:'', dni:'', nac:'', tel:'', email:'', dir:'', pass:'', en:'', et:'', er:'', tn:'', td:'', tt:'', tr:'Madre', tk:'', ts:false },
   salud:{ lesiones:'', embarazo:'No', patologias:'', medicacion:'', obs:'' }, docs:{}, firma:null, archivos:[], err:'' });
 let accesoMode = 'entrar';
+// Casilla obligatoria del formulario de registro (texto del asesor), con enlaces a la política y a los términos.
+function legalCheck(r){
+  const d = DOCS.find(x => x.reg);
+  return `<p class="muted legalinfo">${d.body}</p>
+    <label class="check"><input type="checkbox" id="r_legal" ${r.docs[d.id] ? 'checked' : ''}><span>He leído y acepto la <a href="#" data-legal="privacidad">política de privacidad</a> y los <a href="#" data-legal="terminos">términos y condiciones de uso</a> de SAVA SERVICIOS DEPORTIVOS SL.</span></label>`;
+}
 const inp = (id, label, val, attrs='') => `<label class="field">${label}<input id="r_${id}" data-k="${id}" value="${esc(val)}" ${attrs}></label>`;
 function registroHTML(){
   const r = reg, d = r.d, minor = age(d.nac) !== null && age(d.nac) < 18;
@@ -4469,7 +4498,8 @@ function registroHTML(){
       <div class="grid2">${inp('tn','Nombre y apellidos del tutor',d.tn)}${inp('td','DNI del tutor',d.td)}${inp('tt','Teléfono del tutor',d.tt,'type="tel"')}
       <label class="field">Relación<select data-k="tr" id="r_tr">${['Madre','Padre','Tutor legal'].map(o => `<option ${o === d.tr ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div>
       ${age(d.nac) < 14 ? `${inp('tk','Personas autorizadas para recogerle (nombre y DNI)',d.tk,'placeholder="Ej.: Ana López (12345678Z), abuela"')}
-      <label class="check" style="margin-top:8px"><input type="checkbox" id="r_ts" ${d.ts ? 'checked' : ''}><span>Autorizo que salga solo/a al terminar la clase</span></label>` : ''}` : ''}`;
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="r_ts" ${d.ts ? 'checked' : ''}><span>Autorizo que salga solo/a al terminar la clase</span></label>` : ''}` : ''}
+    ${legalCheck(r)}`;
   if (r.step === 2) body = `
     <p class="muted" style="margin:0 0 4px;font-size:13.5px">Esta información la ven solo tus instructores y la dirección del centro, para adaptar los ejercicios.</p>
     <label class="field">Lesiones o dolencias<textarea data-s="lesiones" rows="2" placeholder="Ej.: dolor lumbar, operación de rodilla en 2022…">${esc(r.salud.lesiones)}</textarea></label>
@@ -4482,7 +4512,7 @@ function registroHTML(){
   if (r.step === 3) body = `
     <p class="muted" style="margin:0;font-size:13.5px">Lee y acepta los documentos. Los obligatorios son necesarios para darte de alta.</p>
     <button type="button" class="btn ghost sm" id="r_all" style="align-self:flex-start;margin-top:10px">Aceptar todos los obligatorios</button>
-    <div class="docs">${docsFor(r.d.nac).map(doc => docBlock(doc, r.docs[doc.id], 'r_doc_')).join('')}</div>
+    <div class="docs">${docsFor(r.d.nac).filter(doc => !doc.reg).map(doc => docBlock(doc, r.docs[doc.id], 'r_doc_')).join('')}</div>
     <h3 class="sub">Firma${minor ? ' del tutor legal' : ''}</h3>
     ${sigBox('r_sig')}
     <p class="muted" style="font-size:12px;margin:8px 0 0">Al firmar quedan registrados la fecha, la hora y la versión de cada documento aceptado.</p>`;
@@ -4510,6 +4540,7 @@ function validateStep(){
     if (age(d.nac) < 18 && (!d.tn.trim() || !validDni(d.td))) return 'Al ser menor de edad, añade el nombre y un DNI válido del padre, madre o tutor legal.';
     if (age(d.nac) < 18 && d.tt.replace(/\D/g,'').length < 9) return 'Añade el teléfono del padre, madre o tutor legal.';
     if (age(d.nac) < 14 && !d.ts && !d.tk.trim()) return 'Indica quién puede recogerle al terminar la clase, o marca que puede salir solo/a.';
+    if (!r.docs[DOCS.find(x => x.reg).id]) return 'Para crear la cuenta tienes que aceptar la política de privacidad y los términos y condiciones de uso.';
   }
   if (r.step === 3){
     const pend = docsFor(r.d.nac).filter(x => x.req && !r.docs[x.id]);
@@ -4545,6 +4576,7 @@ function bindRegistro(root, onDone){
   root.querySelectorAll('[data-s]').forEach(el => el.oninput = el.onchange = () => r.salud[el.dataset.s] = el.value);
   root.querySelectorAll('[data-doc]').forEach(el => el.onchange = () => r.docs[el.dataset.doc] = el.checked);
   const rts = root.querySelector('#r_ts'); if (rts) rts.onchange = () => r.d.ts = rts.checked;
+  const rlg = root.querySelector('#r_legal'); if (rlg) rlg.onchange = () => r.docs[DOCS.find(x => x.reg).id] = rlg.checked;
   const rtr = root.querySelector('#r_tr'); if (rtr) rtr.onchange = () => r.d.tr = rtr.value;
   const all = root.querySelector('#r_all'); if (all) all.onclick = () => { docsFor(r.d.nac).filter(x => x.req).forEach(x => r.docs[x.id] = true); root.querySelectorAll('[data-doc]').forEach(el => el.checked = !!r.docs[el.dataset.doc]); };
   const file = root.querySelector('#r_file'); if (file) file.onchange = () => { [...file.files].forEach(f => r.archivos.push({ name:f.name, size:f.size })); render(); };
@@ -4575,7 +4607,8 @@ function viewEntrar(){
         <div class="actions" style="justify-content:space-between;align-items:center"><button type="button" class="linkbtn" id="l_forgot">He olvidado mi contraseña</button><button class="btn" type="submit">Entrar</button></div>
         ${LIVE ? '<p class="muted" style="font-size:13px;margin:16px 0 0">¿Eres del equipo? <button type="button" class="linkbtn" id="l_staff" style="font-size:13px">Crea tu acceso para fichar</button></p>' : '<p class="muted" style="font-size:12px;margin:14px 0 0">Demo: entra con el email de cualquier socio de ejemplo y cualquier contraseña.</p>'}
       </form>` : registroHTML()}
-    </div></div>`;
+    </div>
+    <p class="muted" style="text-align:center;font-size:12.5px;margin:14px 0 0"><a href="#" data-legal="privacidad">Política de privacidad</a> · <a href="#" data-legal="terminos">Términos y condiciones de uso</a></p></div>`;
 }
 function afterEntrar(root){
   root.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { accesoMode = b.dataset.mode; render(); });
@@ -4633,6 +4666,7 @@ function fichaHTML(uid, viewer){
       <label class="btn ghost sm filebtn">Adjuntar archivo<input type="file" id="f_file" accept=".pdf,image/*" multiple hidden></label>
       <p class="muted" style="font-size:12px;margin:6px 0 0">En esta demo se guarda solo el nombre del archivo.</p></section>
     <section class="fsec"><h3>Derechos de protección de datos</h3>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">Consulta la <a href="#" data-legal="privacidad">política de privacidad</a> y los <a href="#" data-legal="terminos">términos y condiciones de uso</a>.</p>
       ${c.derechos.length ? `<ul class="files">${c.derechos.map(x => `<li>${esc(x.tipo)} <small class="muted">${fmtDate(x.ts)} · ${esc(x.estado)}</small></li>`).join('')}</ul>` : '<p class="muted" style="margin:0 0 8px">Sin solicitudes registradas.</p>'}
       <div class="row-btns">
         <button class="btn ghost sm" id="f_copy">${adm ? 'Copiar ficha completa' : 'Copiar mis datos'}</button>
