@@ -4124,7 +4124,7 @@ function viewPagos(){
     ${special || soon ? `<div class="per left">${planLeft(p, left, out)}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || soon || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring && sub && !sub.cancelled ? 'Ya la tienes' : soon ? 'Próximamente' : p.recurring ? 'Suscribirme' : 'Comprar'}</button>
-    ${!p.recurring && !out && !soon && (STRIPE() || !LIVE) && !isAdmin() ? `<button class="linkbtn" data-gift="${p.id}" style="margin-top:8px;align-self:center">Regalar</button>` : ''}</div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
+    ${!p.recurring && !out && (STRIPE() || !LIVE) && !isAdmin() ? `<button class="linkbtn" data-gift="${p.id}" style="margin-top:8px;align-self:center">Regalar</button>` : ''}</div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
   ${STRIPE() ? `<h2 class="section-t desc">Métodos de pago</h2>
   <div class="panel methods-panel"><div class="mrow"><span class="pm-ic pm-card" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>Tarjeta, ${WALLET}</b><small>Pagas en la página segura de Stripe. La app no guarda los datos de tu tarjeta.</small></span></div></div>` : `<h2 class="section-t desc">Métodos de pago</h2>
   <div class="panel methods-panel">

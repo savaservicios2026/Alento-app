@@ -83,4 +83,4 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 
 ## Inicio de venta de bonos y cuotas (18/12)
 
-En Ajustes → Bonos, cada bono o cuota tiene «A la venta desde» (fecha y hora de Madrid). Antes de esa hora la app enseña el precio con «A la venta el …» y el botón «Próximamente», y el servidor rechaza la compra (PLAN_NOT_YET), también en Stripe y en los regalos. Hay que volver a ejecutar supabase.sql.
+En Ajustes → Bonos, cada bono o cuota tiene «A la venta desde» (fecha y hora de Madrid). Antes de esa hora la app enseña el precio con «A la venta el …» y el botón «Próximamente», y el servidor rechaza la compra (PLAN_NOT_YET), también en Stripe. «Regalar» (tarjetas regalo) sí funciona antes de esa fecha. Hay que volver a ejecutar supabase.sql.
