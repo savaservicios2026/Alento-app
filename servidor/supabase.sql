@@ -1262,20 +1262,24 @@ language sql immutable set search_path = public as $$
 $$;
 
 -- Artículos de la tienda con el precio de Ajustes (lo usan shop_order y el pago con Stripe).
+-- Si el producto tiene precio por opción (prices: {"1,3 cm": 7.2}), vale el de la opción elegida.
 create or replace function shop_lines(c centers, p_items jsonb) returns jsonb
 language plpgsql stable set search_path = public as $$
 declare it jsonb; pr jsonb; q int; lines jsonb := '[]';
 begin
   for it in select * from jsonb_array_elements(coalesce(p_items, '[]')) loop
     select x into pr from jsonb_array_elements(case when jsonb_typeof(c.cfg->'products') = 'array' then c.cfg->'products' else
-      '[{"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12},{"id":"towel","name":"Toalla","price":16},
-        {"id":"bottle","name":"Botella","price":18},{"id":"tote","name":"Tote bag","price":14},{"id":"kit","name":"Kit de bienvenida","price":59},
-        {"id":"mat","name":"Esterilla de pilates","price":35},{"id":"ring","name":"Aro de pilates","price":22},{"id":"band","name":"Bandas elásticas","price":15},
-        {"id":"ball","name":"Pelota pequeña","price":9}]'::jsonb end) x
+      '[{"id":"rulo","name":"Rulo de pilates","price":23.5},{"id":"aro","name":"Aro de pilates","price":15},{"id":"taco","name":"Taco de yoga","price":9.5},
+        {"id":"colchoneta","name":"Colchoneta 183 cm","price":18},{"id":"powerband","name":"Power band","price":4.8,"sizes":["0,64 cm","1,3 cm","2,1 cm","3,2 cm","4,5 cm"],
+         "prices":{"0,64 cm":4.8,"1,3 cm":7.2,"2,1 cm":14.5,"3,2 cm":18,"4,5 cm":23}},{"id":"gluteo","name":"Bandas de glúteo","price":12.7},
+        {"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12},{"id":"towel","name":"Toalla","price":16},
+        {"id":"bottle","name":"Botella","price":18},{"id":"tote","name":"Tote bag","price":14}]'::jsonb end) x
      where x->>'id' = it->>'id' and coalesce((x->>'on')::boolean, true) limit 1;
     if pr is null then raise exception 'NOT_FOUND'; end if;
+    if jsonb_typeof(pr->'prices') = 'object' and not coalesce(pr->'sizes' ? (it->>'size'), false) then raise exception 'BAD_SIZE'; end if;
     q := greatest(least(coalesce((it->>'qty')::int, 1), 20), 1);
-    lines := lines || jsonb_build_object('id', pr->>'id', 'name', pr->>'name', 'size', nullif(left(coalesce(it->>'size', ''), 20), ''), 'qty', q, 'price', (pr->>'price')::numeric);
+    lines := lines || jsonb_build_object('id', pr->>'id', 'name', pr->>'name', 'size', nullif(left(coalesce(it->>'size', ''), 20), ''), 'qty', q,
+      'price', coalesce((pr->'prices'->>nullif(it->>'size', ''))::numeric, (pr->>'price')::numeric));
   end loop;
   if jsonb_array_length(lines) = 0 then raise exception 'EMPTY'; end if;
   return lines;
