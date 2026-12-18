@@ -3331,7 +3331,7 @@ async function liveOp(fn, msg){
 function toGuest(){
   const ui = { tab:S.tab, cart:S.cart };
   S = blankState(); S.cart = ui.cart; L.pid = null; L.email = ''; L.last = ''; L.loading = false; L.snap = { fichas:{} };
-  syncNames(S.clients); closeLayer(); render();
+  syncNames(S.clients); closeLayer(); payFooter(); render();
 }
 async function liveRegister(r, root, onDone){
   const btn = root.querySelector('#regForm [type="submit"]'), errEl = root.querySelector('#regForm .err'), label = btn.textContent;
@@ -3934,6 +3934,8 @@ const STRIPE_TEST = () => STRIPE() && L.stripe.mode !== 'live';
 const PAY_RET = (location.search.match(/[?&]pago=([^&#]+)/) || [])[1] || '';
 function payFooter(){
   const ft = document.querySelector('footer span'); if (!ft || !LIVE) return;
+  // Antes de entrar no se sabe aún si el centro tiene Stripe conectado: no se dice nada de los pagos.
+  if (!L.pid){ ft.textContent = ''; return; }
   ft.textContent = STRIPE() ? (STRIPE_TEST() ? 'Pagos con Stripe en modo de prueba: no se cobra nada.' : 'Pagos seguros con Stripe.') : 'Pagos de prueba: todavía no se cobra nada desde la app.';
 }
 const paidText = r => r.kind === 'gift' ? `Tarjeta regalo pagada. Código: ${r.code}.` : r.kind === 'shop' ? 'Pedido pagado. Te avisamos cuando esté listo en recepción.'
