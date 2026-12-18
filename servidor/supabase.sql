@@ -483,6 +483,7 @@ begin
   pl := plan_of(c, p_plan);
   if pl is null or pl->>'on' = 'false' then raise exception 'NOT_FOUND'; end if;
   if nullif(pl->>'until', '') is not null and today_es() > (pl->>'until')::date then raise exception 'PLAN_ENDED'; end if;
+  if nullif(pl->>'start', '') is not null and (now() at time zone 'Europe/Madrid') < (pl->>'start')::timestamp then raise exception 'PLAN_NOT_YET'; end if;
   if nullif(pl->>'limit', '') is not null then
     perform pg_advisory_xact_lock(hashtext(c.id || ':' || p_plan));
     if (select count(*) from payments y where y.center_id = c.id and y.plan_id = p_plan) >= (pl->>'limit')::int then raise exception 'SOLD_OUT'; end if;
@@ -1366,6 +1367,8 @@ begin
   elsif p_kind in ('plan', 'gift') then
     q := plan_quote(c, p_plan, case when p_kind = 'plan' then p_code end, case when p_kind = 'plan' and me.family then fam_pct(c) else 0 end);
     if p_kind = 'gift' and (q->>'recurring')::boolean then raise exception 'NOT_FOUND'; end if;
+    -- «A la venta desde» solo cierra la compra para uno mismo: las tarjetas regalo se pueden comprar antes.
+    if p_kind = 'plan' and nullif(plan_of(c, p_plan)->>'start', '') is not null and (now() at time zone 'Europe/Madrid') < (plan_of(c, p_plan)->>'start')::timestamp then raise exception 'PLAN_NOT_YET'; end if;
     kind := case when p_kind = 'gift' then 'gift' when (q->>'recurring')::boolean then 'sub' else 'plan' end;
     if kind = 'sub' and me.subs is not null and me.subs->>'stripe' is not null and not coalesce((me.subs->>'cancelled')::boolean, false) then raise exception 'ALREADY_SUB'; end if;
     if kind = 'sub' then q := q || jsonb_build_object('slots', slots_check(c, plan_of(c, p_plan), p_slots, me.id)); end if;

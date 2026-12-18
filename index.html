@@ -3027,6 +3027,11 @@ const DEFAULT_PLANS = [
 ];
 const plans = () => Array.isArray(S.cfg.plans) ? S.cfg.plans : DEFAULT_PLANS;
 const planOpen = p => p.on !== false && !(p.until && p.until < ymd(new Date()));
+// Inicio de venta (start = 'AAAA-MM-DDTHH:MM', hora de Madrid): antes se enseña el precio pero no se puede comprar.
+const nowMin = () => { const d = new Date(); return ymd(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const planSoon = p => !!(p.start && p.start > nowMin());
+const startTxt = p => `${fmtDay(p.start.slice(0, 10), { day:'numeric', month:'short' })}${p.start.slice(11, 16) && p.start.slice(11, 16) !== '00:00' ? `, ${p.start.slice(11, 16)}` : ''}`;
+const planLeft = (p, left, out) => [planSoon(p) ? `A la venta el ${startTxt(p)}` : '', p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ');
 const perksOf = p => { const base = p.perks && p.perks.length ? p.perks : (!p.recurring && p.classes > 1 ? [`${(p.price / p.classes).toLocaleString('es-ES', { maximumFractionDigits:2 })} € por clase`] : []);
   // Cuotas: días fijos a la semana, se cobran de fecha a fecha y la baja se pide en la app con 10 días de antelación.
   if (!p.recurring && p.type) return [...base, `Solo para ${p.type}`];
@@ -3146,7 +3151,7 @@ const ERRS = {
   ALREADY:'Ya estás apuntada a esta clase.', FORBIDDEN:'No tienes permiso para hacer esto.', NO_SESSION:'Tu sesión ha caducado. Vuelve a entrar.',
   CLOCK_STATE:'Ese fichaje no encaja con el anterior. Recarga la app.', NOTE_REQUIRED:'Escribe el motivo.', FUTURE:'La hora no puede ser futura.',
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.', BAD_SIZE:'Esa opción del producto ya no existe. Recarga la tienda.',
-  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.',
+  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.', PLAN_NOT_YET:'Este bono todavía no está a la venta.',
   ALREADY_SUB:'Ya tienes una cuota activa.', STRIPE_OFF:'Los pagos con tarjeta no están conectados. Paga en recepción.', FREE:'Este bono te sale gratis: pulsa «Comprar» otra vez.',
   NO_GUEST:'En esta clase no se puede venir con acompañante.', EXISTS:'Ya hay una sesión de esa actividad a esa hora.', BAD_INPUT:'Revisa la hora, la actividad y las plazas.',
   BAD_KEY:'Esa no es una clave secreta de Stripe. Empieza por sk_test_ (prueba) o sk_live_ (cobros reales).'
@@ -4113,12 +4118,12 @@ function viewPagos(){
   <h2 class="section-t desc">Bonos y cuotas</h2>
   ${codesOn ? `<form class="promo" id="promoForm">${PROMO.pct ? `<span class="status ok">Código ${esc(PROMO.code)}: ${esc(promoLabel())}</span><button type="button" class="linkbtn" id="promoOff">Quitar</button>`
     : `<input id="promoIn" placeholder="¿Tienes un código promocional?" autocapitalize="characters" aria-label="Código promocional"><button class="btn ghost sm">Aplicar</button>`}</form>` : ''}
-  <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit;
+  <div class="plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, out = left !== null && left <= 0, special = p.until || p.limit, soon = planSoon(p);
     return `<div class="plan ${p.pop || special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : p.pop ? '<span class="tag desc">Más elegido</span>' : ''}
     <div class="desc muted">${esc(p.name)}</div><div class="price num">${promoFor(p) || (fam && p.price) ? `<s class="was">${eur(p.price)}</s> ` : ''}${eur(price(p))}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) + (p.type ? ` · ${esc(p.type)}` : '') : `${p.classes} ${U(p.classes)}${p.type ? ` · ${esc(p.type)}` : ''}`}${fam && p.price ? ` · −${famPct()} % familiar` : ''}</div>
-    ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (out ? 'Agotado' : isAdmin() ? `Quedan ${left}` : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
+    ${special || soon ? `<div class="per left">${planLeft(p, left, out)}</div>` : ''}
     <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-    <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring ? (sub && !sub.cancelled ? 'Ya la tienes' : 'Suscribirme') : 'Comprar'}</button>
+    <button class="btn ${p.pop || special ? 'accent' : ''}" data-plan="${p.id}" ${out || soon || (p.recurring && sub && !sub.cancelled) ? 'disabled' : ''}>${out ? 'Agotado' : p.recurring && sub && !sub.cancelled ? 'Ya la tienes' : soon ? 'Próximamente' : p.recurring ? 'Suscribirme' : 'Comprar'}</button>
     ${!p.recurring && !out && (STRIPE() || !LIVE) && !isAdmin() ? `<button class="linkbtn" data-gift="${p.id}" style="margin-top:8px;align-self:center">Regalar</button>` : ''}</div>`; }).join('') || `<p class="muted">Pronto tendrás aquí los bonos del centro.</p>`}</div>
   ${STRIPE() ? `<h2 class="section-t desc">Métodos de pago</h2>
   <div class="panel methods-panel"><div class="mrow"><span class="pm-ic pm-card" aria-hidden="true"></span><span style="flex:1;min-width:0"><b>Tarjeta, ${WALLET}</b><small>Pagas en la página segura de Stripe. La app no guarda los datos de tu tarjeta.</small></span></div></div>` : `<h2 class="section-t desc">Métodos de pago</h2>
@@ -5030,6 +5035,7 @@ function viewAjustes(){
         ${pl.recurring ? `${sel('Actividad', `plans.${i}.type`, pl.type || '', [['', 'Cualquiera'], ...Object.keys(TYPES).map(t => [t, t])])}
         ${num('Precio de bienvenida (€/mes)', `plans.${i}.intro`, pl.intro, 0, 5000, 'step="0.01" placeholder="Sin precio especial"')}
         ${num('Meses con ese precio', `plans.${i}.introMonths`, pl.introMonths, 1, 24, 'step="1" placeholder="3"')}` : ''}
+        ${fld('A la venta desde', `plans.${i}.start`, pl.start, 'type="datetime-local"')}
         ${fld('A la venta hasta', `plans.${i}.until`, pl.until, 'type="date"')}
         ${num('Máximo de ventas', `plans.${i}.limit`, pl.limit, 1, 9999, 'step="1" placeholder="Sin límite"')}
         ${fld('Etiqueta', `plans.${i}.tag`, pl.tag, 'placeholder="Preventa"')}
@@ -5970,10 +5976,10 @@ function viewInfo(){
   <div class="info-week">${days.map(([d, name]) => `<div class="panel info-day"><h3>${name}</h3><ul>${[...WEEK[d]].sort((a, b) => a[0].localeCompare(b[0])).map(([t, type, ins, level]) =>
     `<li><b class="num">${t}</b><span>${esc(type)}${level && level !== 'Todos' ? ` <small class="muted">· ${esc(level)}</small>` : ''}<small class="muted">${esc((INSTR[ins] || {}).name || '')}</small></span></li>`).join('')}</ul></div>`).join('') || '<p class="muted">El horario se publicará muy pronto.</p>'}</div>
   <h2 class="section-t desc">Tarifas</h2>
-  <div class="info-plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, special = p.until || p.limit;
+  <div class="info-plans">${shown.map(p => { const left = p.limit ? p.limit - planSold(p.id) : null, special = p.until || p.limit, soon = planSoon(p);
     return `<div class="panel info-plan ${special ? 'pop' : ''}">${special ? `<span class="tag desc">${esc(p.tag || 'Preventa')}</span>` : ''}<div class="desc muted">${esc(p.name)}</div>
       <div class="price num">${eur(p.recurring && p.intro ? p.intro : p.price)}${p.recurring ? '<small class="per"> /mes</small>' : ''}</div><div class="per">${p.recurring ? daysTxt(planDays(p)) : `${p.classes} ${U(p.classes)}`}</div>
-      ${special ? `<div class="per left">${[p.until ? `Hasta el ${fmtDay(p.until, { day:'numeric', month:'short' })}` : '', left !== null ? (left <= 0 ? 'Agotado' : left <= 10 ? 'Últimas plazas' : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
+      ${special || soon ? `<div class="per left">${planLeft(p, left, left !== null && left <= 0)}</div>` : ''}
       <ul>${perksOf(p).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; }).join('')}</div>
   <h2 class="section-t desc">Nuestras ${SEC.units}</h2>
   <div class="info-types">${Object.entries(TYPES).map(([n, t]) => `<div class="panel"><b>${esc(n)}</b><small class="muted">${t.dur} min · ${esc(t.room)}</small><p>${esc(t.desc)}</p></div>`).join('')}</div>
