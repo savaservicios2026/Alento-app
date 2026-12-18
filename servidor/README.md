@@ -69,6 +69,12 @@ Cuando cambie `supabase.sql`, vuelve a pegarlo entero en el SQL Editor y pulsa R
 - Precio de bienvenida (fundadores): `intro` (€/mes) durante `introMonths` meses (3). En Stripe es un cupón de importe fijo que se repite esos meses; no admite además un código promocional.
 - Baja: el socio la solicita en la app con 10 días de antelación y recepción la tramita (`admin_sub_cancel`); al terminar se quitan sus clases fijas posteriores (`fixed_unbook`).
 
+### Sesiones privadas, dúo y descuento familiar (17/12)
+- Recepción crea sesiones sueltas en Horario → «Añadir sesión privada» (`admin_class_add`: `classes.extra`, y `for_profile` si es solo para un socio, que recibe un aviso y es el único que la ve). Guardar Ajustes no las borra. «Anular sesión» (`admin_class_del`) devuelve las clases a quien la tenía reservada.
+- Acompañante: en una actividad con «dúo» o «pareja» en el nombre, `book_class(id, true)` reserva para 2 (`bookings.guests = 1`): ocupa 2 plazas (`seats`) y gasta 2 clases; no va a lista de espera. Cancelar a tiempo devuelve las 2 (`give_back`).
+- Bonos de una actividad: un bono (no cuota) con `type` (Ajustes → «Solo para») suma sus clases en `profiles.tcredits` ({"Privada dúo": 2}) y solo valen para esa actividad. Si existe un bono así, esa actividad solo se reserva con él (`type_only`); si no, con el bono normal. «Añadir clases» en la ficha también los suma (`admin_add_credits(..., p_type)`).
+- Descuento familiar: `profiles.family`, lo marca recepción en la ficha (`admin_set_family`). `cfg.family` (%, 10 por defecto, en Ajustes). Se aplica en `buy_plan`, en `plan_quote`/`stripe_checkout` (no en regalos) y en todos los meses de la cuota: en Stripe el precio de la suscripción ya lleva el descuento; al marcarlo o quitarlo con una cuota activa se cambia el precio de la suscripción para los próximos cobros (sin prorratear).
+
 ## Pendiente
 
 - Archivos adjuntos: de momento se guarda solo el nombre (falta Supabase Storage).
