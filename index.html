@@ -3350,6 +3350,7 @@ async function liveRegister(r, root, onDone){
       await sync();
       const id = await rpc('admin_create_client', { p_ficha:ficha });
       S.clients[id] = normFicha(ficha); S.credits[id] = 0; syncNames(S.clients); welcomeClient(id, true);
+      rpc('admin_send_welcome', { p_uid:id, p_missing:missing(S.clients[id]) }).catch(() => {});
       L.snap.fichas[id] = JSON.stringify(wireFicha(S.clients[id]));
       reg = null; await sync(); L.last = ''; await refresh(); onDone(id); return;
     }
@@ -4855,7 +4856,7 @@ function mailBox(){
       <label class="field">Las respuestas llegan a<input id="ml_reply" type="email" value="${esc(m.reply_to || '')}" placeholder="Tu email"></label>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" id="ml_save">Guardar correo</button>${ok ? `<button type="button" class="btn ghost sm" id="ml_test">Enviar un correo de prueba</button><button type="button" class="btn ghost sm" id="ml_wtest">Probar el correo de bienvenida</button>` : ''}</div>
-    <p class="muted" style="font-size:12.5px;margin:8px 0 0">La prueba llega a «Las respuestas llegan a» (o, si está vacío, al email de tu cuenta). Quien se registra desde la app recibe un correo de bienvenida que le dice si su ficha está completa o qué le falta; la prueba manda los dos ejemplos.</p>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">La prueba llega a «Las respuestas llegan a» (o, si está vacío, al email de tu cuenta). Quien se registra desde la app (o das de alta aquí con su email) recibe un correo de bienvenida que le dice si su ficha está completa o qué le falta; la prueba manda los dos ejemplos.</p>
     <p class="muted" id="ml_msg" role="status" style="font-size:13px;margin:8px 0 0"></p></div>`;
 }
 // Pagos con Stripe. La clave secreta se guarda en el servidor y nunca vuelve a la app: solo sus 4 últimos caracteres.
