@@ -1166,6 +1166,103 @@ begin
   return jsonb_build_object('status', r.status_code, 'content', r.content, 'error', r.error_msg, 'to', test_to(a.center_id, a.email));
 end $$;
 
+-- ---------- correo de bienvenida al registrarse ----------
+-- Quien se registra desde la app (o recepción da de alta con su email) recibe un correo: «tu ficha está completa» o la lista de lo que le falta firmar o rellenar.
+-- La lista la calcula la app (los documentos viven en la app) y se manda una sola vez por persona (profiles.welcomed).
+alter table profiles add column if not exists welcomed timestamptz;
+
+-- p_recep: alta hecha en recepción (se le explica cómo crear su cuenta en la app con ese mismo email).
+create or replace function welcome_texts(c centers, p_name text, p_missing jsonb, p_recep boolean) returns jsonb
+language plpgsql stable set search_path = public as $$
+declare
+  unit text := coalesce(nullif(c.cfg->>'unit', ''), 'clase');
+  dir text := nullif(trim(c.cfg->'contact'->>'dir'), ''); url text := nullif(c.cfg->>'url', '');
+  nombre text := replace(replace(trim(coalesce(p_name, '')), '<', ''), '>', '');
+  hola text := case when nombre <> '' then 'Hola, ' || nombre || '.' else 'Hola.' end;
+  esc_dir text := replace(replace(replace(coalesce(dir, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;');
+  falta text[] := array[]::text[]; x text; li text := ''; lt text := ''; estado_h text; estado_t text; html text;
+begin
+  for x in select left(trim(v #>> '{}'), 120) from jsonb_array_elements(case when jsonb_typeof(p_missing) = 'array' then p_missing else '[]'::jsonb end) v limit 12 loop
+    if x <> '' then falta := falta || x; end if;
+  end loop;
+  foreach x in array falta loop
+    li := li || '<li style="margin:0 0 6px">' || replace(replace(replace(x, '&', '&amp;'), '<', '&lt;'), '>', '&gt;') || '</li>';
+    lt := lt || E'\n- ' || x;
+  end loop;
+  if cardinality(falta) = 0 then
+    estado_h := '<p style="margin:0 0 14px;font-size:15px;background:#EEF2EA;border-radius:12px;padding:12px 14px;color:#3E4C38">✓ <b>Tu ficha está completa.</b> Tienes toda la documentación firmada y no tienes que hacer nada más.</p>';
+    estado_t := 'Tu ficha está completa: tienes toda la documentación firmada y no tienes que hacer nada más.';
+  else
+    estado_h := '<div style="margin:0 0 14px;font-size:15px;background:#F7EDE6;border-radius:12px;padding:12px 14px">'
+      || '<p style="margin:0 0 8px"><b>Te falta completar en tu ficha:</b></p><ul style="margin:0 0 8px;padding-left:20px">' || li || '</ul>'
+      || '<p style="margin:0;font-size:14px;color:#5b6656">Entra en la app, en «Mi ficha», y complétalo desde allí. Solo te llevará un momento.</p></div>';
+    estado_t := 'Te falta completar en tu ficha:' || lt || E'\nEntra en la app, en «Mi ficha», y complétalo desde allí.';
+  end if;
+  html := '<div style="font-family:Poppins,Helvetica,Arial,sans-serif;background:#F1ECE2;padding:28px 16px;color:#2B3527">'
+    || '<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px 26px">'
+    || '<p style="margin:0 0 18px;font-size:20px;letter-spacing:.18em;color:#3E4C38;font-weight:600">' || upper(c.name) || '</p>'
+    || '<p style="margin:0 0 14px;font-size:16px">' || hola || ' Te damos la bienvenida a ' || c.name || '. ' || case when p_recep then 'Ya te hemos dado de alta en el centro.' else 'Tu cuenta ya está creada.' end || '</p>'
+    || estado_h
+    || case when p_recep then '<p style="margin:0 0 14px;font-size:14px;color:#5b6656">Para reservar desde el móvil, abre la app, pulsa «Crear cuenta» y regístrate con <b>este mismo email</b>: verás tu ficha ya hecha.</p>' else '' end
+    || '<p style="margin:0 0 22px;font-size:14px;color:#5b6656">Para venir, compra tu bono o tu cuota en «Pagos» y reserva tu ' || unit || ' desde «Horario».</p>'
+    || case when url is not null then '<p style="margin:0 0 8px"><a href="' || url || '" style="display:inline-block;background:#3E4C38;color:#F1ECE2;text-decoration:none;padding:12px 22px;border-radius:999px;font-size:14px">Abrir la app</a></p>' else '' end
+    || case when dir is not null then '<p style="margin:16px 0 0;font-size:13px;color:#7a8172">' || esc_dir || '</p>' else '' end
+    || '</div><p style="max-width:480px;margin:14px auto 0;font-size:11.5px;color:#7a8172;text-align:center">' || case when p_recep then 'Recibes este correo porque te has dado de alta en ' || c.name || '.' else 'Recibes este correo porque te has registrado en la app de ' || c.name || '.' end || '</p></div>';
+  return jsonb_build_object(
+    'subject', case when cardinality(falta) = 0 then 'Te damos la bienvenida a ' || c.name || ': tu ficha está completa'
+                    else 'Te damos la bienvenida a ' || c.name || ': te falta completar tu ficha' end,
+    'text', hola || ' Te damos la bienvenida a ' || c.name || '. ' || case when p_recep then 'Ya te hemos dado de alta en el centro.' else 'Tu cuenta ya está creada.' end || E'\n\n' || estado_t
+      || case when p_recep then E'\n\nPara reservar desde el móvil, abre la app, pulsa «Crear cuenta» y regístrate con este mismo email: verás tu ficha ya hecha.' else '' end
+      || E'\n\nPara venir, compra tu bono o tu cuota en «Pagos» y reserva tu ' || unit || ' desde «Horario».'
+      || case when url is not null then E'\n\n' || url else '' end || case when dir is not null then E'\n' || dir else '' end,
+    'html', html);
+end $$;
+
+-- La app la llama al terminar el registro, con la lista de lo que falta (vacía = todo correcto). Solo la primera vez.
+create or replace function send_welcome(p_missing jsonb) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare me profiles; c centers; t jsonb;
+begin
+  me := me_profile();
+  if me.id is null or me.role <> 'socio' or me.welcomed is not null then return false; end if;
+  update profiles set welcomed = now() where id = me.id;
+  select * into c from centers where id = me.center_id;
+  t := welcome_texts(c, me.ficha->>'nombre', p_missing, false);
+  perform send_mail(c.id, coalesce(nullif(me.ficha->>'email', ''), me.email),
+                    trim(coalesce(me.ficha->>'nombre', '') || ' ' || coalesce(me.ficha->>'apellidos', '')), t->>'subject', t->>'html', t->>'text');
+  return true;
+end $$;
+
+-- Recepción, al dar de alta a un cliente con email: le manda la bienvenida (una sola vez, como en el registro desde la app).
+create or replace function admin_send_welcome(p_uid uuid, p_missing jsonb) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare a profiles; p profiles; c centers; t jsonb;
+begin
+  a := require_admin();
+  select * into p from profiles where id = p_uid and center_id = a.center_id;
+  if p.id is null or p.role <> 'socio' or p.welcomed is not null then return false; end if;
+  update profiles set welcomed = now() where id = p.id;
+  select * into c from centers where id = a.center_id;
+  t := welcome_texts(c, p.ficha->>'nombre', p_missing, true);
+  perform send_mail(c.id, coalesce(nullif(p.ficha->>'email', ''), p.email),
+                    trim(coalesce(p.ficha->>'nombre', '') || ' ' || coalesce(p.ficha->>'apellidos', '')), t->>'subject', t->>'html', t->>'text');
+  return true;
+end $$;
+
+-- Recepción: dos correos de bienvenida de ejemplo (ficha completa y con cosas pendientes). Devuelve el id del segundo.
+create or replace function admin_welcome_test() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare a profiles; c centers; t jsonb; rid bigint;
+begin
+  a := require_admin();
+  select * into c from centers where id = a.center_id;
+  t := welcome_texts(c, a.ficha->>'nombre', '[]'::jsonb, false);
+  rid := send_mail(c.id, test_to(c.id, a.email), '', '[Prueba] ' || (t->>'subject'), t->>'html', t->>'text');
+  if rid is null then raise exception 'Falta la clave de Brevo o el remitente.'; end if;
+  t := welcome_texts(c, a.ficha->>'nombre', '["Consentimiento para tratar datos de salud", "Contacto de emergencia"]'::jsonb, false);
+  return send_mail(c.id, test_to(c.id, a.email), '', '[Prueba] ' || (t->>'subject'), t->>'html', t->>'text');
+end $$;
+
 -- ---------- pagos reales con Stripe ----------
 -- Sin servidor aparte: la base de datos habla con la API de Stripe con la extensión http (petición y respuesta en el momento).
 -- 1. La app pide stripe_checkout(): se crea una página de pago de Stripe (Checkout) y la app abre su enlace.
@@ -1950,7 +2047,7 @@ do $$ declare f text; begin
   foreach f in array array['me_profile()','ensure_classes(text)','notify_user(text,uuid,text)','promote(uuid)','require_admin()','handle_new_user()',
                            'start_day(centers)','plan_of(centers,text)','code_pct(centers,text,text)','plan_sold(centers,boolean)','bump_rev()','lite_ficha(jsonb)',
                            'done_count(uuid,timestamptz,timestamptz)','award_rewards(uuid)','reward_progress(profiles)',
-                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','send_reminders()','mail_info(text)','test_to(text,text)',
+                           'send_mail(text,text,text,text,text,text)','remind_texts(centers,classes,text)','welcome_texts(centers,text,jsonb,boolean)','send_reminders()','mail_info(text)','test_to(text,text)',
                            'n_units(text,int)','stripe_key(text)','stripe_on(text)','stripe_info(text,boolean)','url_enc(text)','form_enc(jsonb)','stripe_api(text,text,text,jsonb)',
                            'stripe_period_end(jsonb)','shop_lines(centers,jsonb)','shop_place(profiles,jsonb,text,text)','plan_quote(centers,text,text,int)',
                            'stripe_fulfil(text,jsonb)','stripe_check(text)','stripe_sync()','stripe_renewals()',
@@ -1965,7 +2062,7 @@ do $$ declare f text; begin
                            'save_worker(uuid,jsonb)','equipo_access(text,boolean)',
                            'client_history(uuid)','admin_stats(int)','admin_reward_delivered(bigint)',
                            'admin_expense(date,text,text,numeric)','admin_expense_del(bigint)','admin_income(date,text,numeric,text)','shop_order(jsonb,text)','admin_order_status(bigint,text)','tienda_access(text)',
-                           'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)',
+                           'admin_mail_save(text,text,text)','admin_mail_test()','admin_mail_status(bigint)','send_welcome(jsonb)','admin_send_welcome(uuid,jsonb)','admin_welcome_test()',
                            'stripe_checkout(text,text,text,jsonb,text,jsonb)','stripe_confirm(text)','admin_sub_cancel(uuid,text)','admin_stripe_save(text)','admin_stripe_test()',
                            'admin_class_add(date,text,text,text,int,uuid)','admin_class_del(uuid)','admin_set_family(uuid,boolean)'] loop
     execute format('revoke execute on function %s from public, anon', f);
