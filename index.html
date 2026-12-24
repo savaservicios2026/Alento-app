@@ -3326,6 +3326,8 @@ function applyPendingSignup(){
   notify(ADMIN, `Nuevo cliente: ${SOCIOS[L.pid]} se ha registrado desde la app con la documentación firmada.`);
   try { localStorage.removeItem(PEND); } catch(e){}
   save();
+  // Correo de bienvenida: «ficha completa» o lo que le falta (el servidor lo manda una sola vez).
+  rpc('send_welcome', { p_missing:missing(S.clients[L.pid]) }).catch(() => {});
 }
 async function liveOp(fn, msg){
   if (L.op) return; L.op = true;
@@ -4852,8 +4854,8 @@ function mailBox(){
       <label class="field">Remitente<input id="ml_from" type="email" value="${esc(m.sender || '')}" placeholder="hola@alentopilates.es"></label>
       <label class="field">Las respuestas llegan a<input id="ml_reply" type="email" value="${esc(m.reply_to || '')}" placeholder="Tu email"></label>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" id="ml_save">Guardar correo</button>${ok ? `<button type="button" class="btn ghost sm" id="ml_test">Enviar un correo de prueba</button>` : ''}</div>
-    <p class="muted" style="font-size:12.5px;margin:8px 0 0">La prueba llega a «Las respuestas llegan a» (o, si está vacío, al email de tu cuenta).</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn ghost sm" id="ml_save">Guardar correo</button>${ok ? `<button type="button" class="btn ghost sm" id="ml_test">Enviar un correo de prueba</button><button type="button" class="btn ghost sm" id="ml_wtest">Probar el correo de bienvenida</button>` : ''}</div>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">La prueba llega a «Las respuestas llegan a» (o, si está vacío, al email de tu cuenta). Quien se registra desde la app recibe un correo de bienvenida que le dice si su ficha está completa o qué le falta; la prueba manda los dos ejemplos.</p>
     <p class="muted" id="ml_msg" role="status" style="font-size:13px;margin:8px 0 0"></p></div>`;
 }
 // Pagos con Stripe. La clave secreta se guarda en el servidor y nunca vuelve a la app: solo sus 4 últimos caracteres.
@@ -4893,7 +4895,7 @@ function bindStripeBox(root){
   };
 }
 function bindMailBox(root){
-  const save = root.querySelector('#ml_save'), test = root.querySelector('#ml_test');
+  const save = root.querySelector('#ml_save'), test = root.querySelector('#ml_test'), wtest = root.querySelector('#ml_wtest');
   if (!save) return;
   const v = id => root.querySelector(id).value.trim(), say = t => { const o = document.querySelector('#ml_msg'); if (o) o.textContent = t; };
   save.onclick = async () => {
@@ -4906,16 +4908,16 @@ function bindMailBox(root){
     try { L.mail = await rpc('admin_mail_save', { p_key:key, p_sender:from, p_reply:reply }); render(); say('Correo guardado. Pulsa «Enviar un correo de prueba» para comprobarlo.'); }
     catch(e){ save.disabled = false; say(errText(e)); }
   };
-  if (test) test.onclick = async () => {
+  const tryMail = (test, fn, two) => async () => {
     test.disabled = true; say('Enviando…');
     try {
-      const id = await rpc('admin_mail_test', {});
+      const id = await rpc(fn, {});
       let r = null;
       for (let i = 0; i < 10 && !r; i++){ await new Promise(ok => setTimeout(ok, 1500)); r = await rpc('admin_mail_status', { p_id:id }); }
       test.disabled = false;
       if (!r) return say('Brevo no ha contestado todavía. Mira tu correo en unos minutos (y la carpeta de spam).');
       const c = String(r.content || r.error || '');
-      if (r.status >= 200 && r.status < 300) return say(`Enviado a ${r.to}. Míralo en ese buzón (si no está, en spam o promociones).`);
+      if (r.status >= 200 && r.status < 300) return say(`${two ? 'Enviados dos correos de ejemplo (ficha completa y con cosas pendientes)' : 'Enviado'} a ${r.to}. Míralo en ese buzón (si no está, en spam o promociones).`);
       if (/unrecogni[sz]ed IP|IP address/i.test(c)) return say('Brevo ha bloqueado el envío porque no reconoce el servidor. En Brevo ve a Seguridad → IP autorizadas y desactiva el bloqueo de IP. Después vuelve a probar.');
       if (r.status === 401) return say('Brevo dice que la clave no es correcta. Crea otra en Brevo → SMTP y API → Claves API y pégala aquí.');
       if (/sender/i.test(c)) return say('Brevo no acepta ese remitente. Tiene que ser un email de tu dominio ya verificado en Brevo (Remitentes, dominios e IP dedicadas → Dominios).');
@@ -4923,6 +4925,8 @@ function bindMailBox(root){
       say(`Brevo ha respondido con un error (${r.status || 'sin respuesta'}): ${c.slice(0, 200)}`);
     } catch(e){ test.disabled = false; say(errText(e)); }
   };
+  if (test) test.onclick = tryMail(test, 'admin_mail_test', false);
+  if (wtest) wtest.onclick = tryMail(wtest, 'admin_welcome_test', true);
 }
 function viewAjustes(){
   if (!cfgDraft){ cfgDraft = newDraft(); cfgBase = JSON.stringify(cfgDraft); }
