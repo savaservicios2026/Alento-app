@@ -1370,10 +1370,11 @@ begin
       '[{"id":"rulo","name":"Rulo de pilates","price":23.5},{"id":"aro","name":"Aro de pilates","price":15},{"id":"taco","name":"Taco de yoga","price":9.5},
         {"id":"colchoneta","name":"Colchoneta 183 cm","price":18},{"id":"powerband","name":"Power band","price":4.8,"sizes":["0,64 cm","1,3 cm","2,1 cm","3,2 cm","4,5 cm"],
          "prices":{"0,64 cm":4.8,"1,3 cm":7.2,"2,1 cm":14.5,"3,2 cm":18,"4,5 cm":23}},{"id":"gluteo","name":"Bandas de glúteo","price":12.7},
-        {"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12},{"id":"towel","name":"Toalla","price":16},
+        {"id":"tee","name":"Camiseta Alento","price":24},{"id":"socks","name":"Calcetines grip","price":12,"soon":true},{"id":"towel","name":"Toalla","price":16,"soon":true},
         {"id":"bottle","name":"Botella","price":18},{"id":"tote","name":"Tote bag","price":14}]'::jsonb end) x
      where x->>'id' = it->>'id' and coalesce((x->>'on')::boolean, true) limit 1;
     if pr is null then raise exception 'NOT_FOUND'; end if;
+    if coalesce((pr->>'soon')::boolean, false) then raise exception 'PRODUCT_SOON'; end if;
     if jsonb_typeof(pr->'prices') = 'object' and not coalesce(pr->'sizes' ? (it->>'size'), false) then raise exception 'BAD_SIZE'; end if;
     q := greatest(least(coalesce((it->>'qty')::int, 1), 20), 1);
     lines := lines || jsonb_build_object('id', pr->>'id', 'name', pr->>'name', 'size', nullif(left(coalesce(it->>'size', ''), 20), ''), 'qty', q,
