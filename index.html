@@ -191,6 +191,7 @@ main{padding-block:24px 64px}
 .hist{list-style:none;margin:0;padding:0;display:grid}.hist li{display:flex;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;flex-wrap:wrap}.hist li span:first-child{min-width:150px;color:var(--ink-2)}
 .aj-prod{display:grid;grid-template-columns:96px 1fr;gap:14px;align-items:start}.aj-photo{display:flex;flex-direction:column;gap:6px;align-items:center}.aj-photo img,.aj-photo svg{width:96px;height:96px;object-fit:cover;border-radius:10px;background:var(--surface-2)}
 @media (max-width:560px){.aj-prod{grid-template-columns:1fr}.stat-v{font-size:22px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.prod .art{position:relative}.prod .soon{position:absolute;top:10px;left:10px;background:var(--accent);color:#fff;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px}
 .prod .art.photo{padding:0;overflow:hidden}.prod .art.photo img{width:100%;height:100%;object-fit:cover;display:block}
 .cal-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.cal-hd b{font-size:15px}
 .cal-nav{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--surface);font-size:18px;line-height:1;color:var(--ink)}.cal-nav:disabled{opacity:.35}
@@ -3056,8 +3057,8 @@ const PRODUCTS = [
   { id:'powerband', name:'Power band',        price:4.8,  sizes:Object.keys(PB), prices:PB, opt:'Ancho', photo:'img/tienda/powerband.jpg', note:'Banda elástica larga; cuanto más ancha, más resistencia', cat:'Material de pilates' },
   { id:'gluteo', name:'Bandas de glúteo',     price:12.7, photo:'img/tienda/gluteo.jpg', note:'Juego de 3 bandas de tela con tres resistencias', cat:'Material de pilates' },
   { id:'tee',   name:'Camiseta Alento',      price:24, sizes:['XS','S','M','L','XL'], piece:'tee', photo:'img/tienda/camiseta.jpg', note:'Logotipo en el pecho' },
-  { id:'socks', name:'Calcetines grip',       price:12, sizes:['35-38','39-42','43-46'], piece:'socks', photo:'img/tienda/calcetines.jpg', note:'Antideslizantes, imprescindibles en reformer' },
-  { id:'towel', name:'Toalla',                price:16, piece:'towel', photo:'img/tienda/toalla.jpg', note:'Logotipo bordado' },
+  { id:'socks', name:'Calcetines grip',       price:12, sizes:['35-38','39-42','43-46'], piece:'socks', photo:'img/tienda/calcetines.jpg', soon:true, note:'Antideslizantes, imprescindibles en reformer' },
+  { id:'towel', name:'Toalla',                price:16, piece:'towel', photo:'img/tienda/toalla.jpg', soon:true, note:'Logotipo bordado' },
   { id:'bottle',name:'Botella',               price:18, piece:'bottle', photo:'img/tienda/botella.jpg', note:'Acero inoxidable, 600 ml' },
   { id:'tote',  name:'Tote bag',              price:14, piece:'tote', photo:'img/tienda/tote.jpg', note:'Para llevar todo a clase' }
 ];
@@ -3151,7 +3152,7 @@ const ERRS = {
   ALREADY:'Ya estás apuntada a esta clase.', FORBIDDEN:'No tienes permiso para hacer esto.', NO_SESSION:'Tu sesión ha caducado. Vuelve a entrar.',
   CLOCK_STATE:'Ese fichaje no encaja con el anterior. Recarga la app.', NOTE_REQUIRED:'Escribe el motivo.', FUTURE:'La hora no puede ser futura.',
   BAD_EMAIL:'Revisa el email.', PAYMENTS_OFF:'Los pagos desde la app todavía no están activos. Paga en recepción.', NOT_FOUND:'No se ha encontrado. Recarga la app.', BAD_SIZE:'Esa opción del producto ya no existe. Recarga la tienda.',
-  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.', PLAN_NOT_YET:'Este bono todavía no está a la venta.',
+  BAD_CODE:'Ese código no existe, ha caducado o ya se ha usado.', SOLD_OUT:'Este bono se ha agotado.', PLAN_ENDED:'Este bono ya no está a la venta.', PRODUCT_SOON:'Ese producto todavía no está a la venta. Llegará muy pronto.', PLAN_NOT_YET:'Este bono todavía no está a la venta.',
   ALREADY_SUB:'Ya tienes una cuota activa.', STRIPE_OFF:'Los pagos con tarjeta no están conectados. Paga en recepción.', FREE:'Este bono te sale gratis: pulsa «Comprar» otra vez.',
   NO_GUEST:'En esta clase no se puede venir con acompañante.', EXISTS:'Ya hay una sesión de esa actividad a esa hora.', BAD_INPUT:'Revisa la hora, la actividad y las plazas.',
   BAD_KEY:'Esa no es una clave secreta de Stripe. Empieza por sk_test_ (prueba) o sk_live_ (cobros reales).'
@@ -4255,7 +4256,7 @@ function shrinkImage(file, max){
     img.onerror = () => rej(new Error('La imagen no es válida.')); img.src = URL.createObjectURL(file); });
 }
 function viewTienda(){
-  const all = shopProducts().filter(p => p.on !== false), ids = new Set(all.map(p => p.id));
+  const all = shopProducts().filter(p => p.on !== false), ids = new Set(all.filter(p => !p.soon).map(p => p.id));
   const cats = SHOP_CATS.filter(c => all.some(p => (p.cat || 'Merchandising') === c)); if (!cats.includes(shopCat)) shopCat = 'Todo';
   const prods = shopCat === 'Todo' ? all : all.filter(p => (p.cat || 'Merchandising') === shopCat);
   S.cart = S.cart.filter(l => ids.has(l.id)); S.cart.forEach(l => { const p = all.find(x => x.id === l.id); l.price = optPrice(p, l.size); });
@@ -4267,10 +4268,10 @@ function viewTienda(){
       const sel = pick[p.id] || (pick[p.id] = { size: p.sizes && p.sizes.length ? p.sizes[Math.min(1, p.sizes.length-1)] : null });
       if (sel.size && !(p.sizes || []).includes(sel.size)) sel.size = (p.sizes || [])[0] || null;
       return `<article class="prod">
-        <div class="art ${p.photo ? 'photo' : 'v-p'}">${prodArt(p)}</div>
+        <div class="art ${p.photo ? 'photo' : 'v-p'}">${prodArt(p)}${p.soon ? '<span class="soon">Próximamente</span>' : ''}</div>
         <div class="body"><h3>${esc(p.name)}</h3>${p.desc ? `<div class="muted" style="font-size:12.5px">${esc(p.desc)}</div>` : ''}<div class="price num">${eur(optPrice(p, sel.size))}</div>
           ${p.sizes && p.sizes.length ? `<div class="opts" role="group" aria-label="${esc(optLabel(p))}">${p.sizes.map(s => `<button class="opt" data-s="${esc(s)}" data-p="${p.id}" aria-pressed="${sel.size === s}">${esc(s)}</button>`).join('')}</div>` : ''}
-          <button class="btn ghost" data-add="${p.id}">Añadir al pedido</button></div></article>`; }).join('') : `<div class="empty">${ISO()}<p>Muy pronto tendrás aquí nuestros productos.</p></div>`}</div>
+          <button class="btn ghost" data-add="${p.id}" ${p.soon ? 'disabled' : ''}>${p.soon ? 'Próximamente' : 'Añadir al pedido'}</button></div></article>`; }).join('') : `<div class="empty">${ISO()}<p>Muy pronto tendrás aquí nuestros productos.</p></div>`}</div>
     <aside class="panel side"><h2>Tu pedido</h2>
       ${S.cart.length ? S.cart.map((l,i) => `<div class="cart-line"><div style="min-width:0">${esc(l.name)}${l.size ? `<br><small>${esc(l.opt || 'Talla')} ${esc(l.size)}</small>` : ''}</div>
         <div style="text-align:right"><div class="num">${eur(l.price*l.qty)}</div><div class="qty"><button data-dec="${i}" aria-label="Quitar uno">−</button><span class="num">${l.qty}</span><button data-inc="${i}" aria-label="Añadir uno">+</button></div></div></div>`).join('')
@@ -4284,7 +4285,7 @@ function afterTienda(root){
   root.querySelectorAll('[data-scat]').forEach(b => b.onclick = () => { shopCat = b.dataset.scat; render(); });
   root.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { pick[b.dataset.p].size = b.dataset.s; render(); });
   root.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
-    const p = shopProducts().find(x => x.id === b.dataset.add), sel = pick[p.id];
+    const p = shopProducts().find(x => x.id === b.dataset.add), sel = pick[p.id]; if (!p || p.soon) return;
     const ex = S.cart.find(l => l.id === p.id && l.size === sel.size);
     ex ? ex.qty++ : S.cart.push({ id:p.id, name:p.name, price:optPrice(p, sel.size), size:sel.size, opt:p.sizes && p.sizes.length ? optLabel(p) : null, qty:1 });
     save(); render(); toast(`${p.name} añadido al pedido.`);
@@ -5023,7 +5024,7 @@ function viewAjustes(){
         ${fld('Nombre de la opción', `products.${i}.opt`, p.opt || '', 'placeholder="Talla, Color, Ancho…"')}
         ${fld('Descripción', `products.${i}.desc`, p.desc)}
         ${sel('Categoría', `products.${i}.cat`, p.cat || 'Merchandising', SHOP_CATS.map(c => [c, c]))}
-      </div><div class="aj-row" style="grid-column:1/-1"><div class="aj-checks" style="margin:0">${chk('A la venta', `products.${i}.on`, p.on !== false)}</div><button type="button" class="linkbtn" data-act="del-prod" data-i="${i}">Quitar producto</button></div></div>`).join('')}
+      </div><div class="aj-row" style="grid-column:1/-1"><div class="aj-checks" style="margin:0">${chk('A la venta', `products.${i}.on`, p.on !== false)} ${chk('Próximamente (se ve, pero aún no se puede comprar)', `products.${i}.soon`, !!p.soon)}</div><button type="button" class="linkbtn" data-act="del-prod" data-i="${i}">Quitar producto</button></div></div>`).join('')}
       <button type="button" class="btn ghost sm" data-act="add-prod" style="margin-top:12px">Añadir producto</button>
       ${EDITION === 'alento' ? `<button type="button" class="btn ghost sm" data-act="load-shop" style="margin-top:12px">Cargar el catálogo de Alento (material ON y merchandising, con fotos)</button>` : ''}
     </section>
@@ -5216,7 +5217,7 @@ function afterAjustes(root){
     d.rewards = d.rewards.map(g => ({ ...g, name:g.name.trim(), gift:String(g.gift || '').trim(), credits:g.credits || 0 }));
     d.products = d.products.map(p => { const sizes = Array.isArray(p.sizes) ? p.sizes : parseOpts(p.sizes).sizes, prices = Object.fromEntries(Object.entries(p.prices || {}).filter(([o]) => sizes.includes(o)));
       const q = { ...p, name:p.name.trim(), price:Math.round(p.price * 100) / 100, sizes, prices, opt:String(p.opt || '').trim() };
-      if (!Object.keys(prices).length) delete q.prices; if (!q.opt) delete q.opt; return q; });
+      if (!Object.keys(prices).length) delete q.prices; if (!q.opt) delete q.opt; if (!q.soon) delete q.soon; return q; });
     d.plans = d.plans.map(p => Object.fromEntries(Object.entries({ ...p, name:p.name.trim(), ...(p.recurring ? { classes:0, days:planDays(p) } : { days:null, intro:null, introMonths:null }) }).filter(([k, v]) => v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
     d.week = Object.fromEntries(Object.entries(d.week).filter(([, list]) => list.length).map(([n, list]) => [n, list.slice().sort((a, b) => a[0].localeCompare(b[0]))]));
     const apply = () => {
